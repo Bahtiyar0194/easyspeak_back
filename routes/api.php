@@ -233,6 +233,11 @@ Route::group([
         Route::group(['middleware' => ['auth:sanctum']], function () {
             // Создание и правка курсов и уровней (CourseManageController).
             // До общего /{course_slug}/{level_slug}/{section_id}, иначе он перехватит адреса
+            // Скопировать урок / задание в свой курс (ContentCopyController)
+            Route::get('/copy/targets', [\App\Http\Controllers\ContentCopyController::class, 'get_targets']);
+            Route::post('/copy/lesson/{lesson_id}', [\App\Http\Controllers\ContentCopyController::class, 'copy_lesson'])->middleware('course_access:view');
+            Route::post('/copy/task/{task_id}', [\App\Http\Controllers\ContentCopyController::class, 'copy_task'])->middleware('course_access:view');
+
             Route::get('/manage/form_attributes', [CourseManageController::class, 'get_form_attributes']);
             Route::post('/manage/create', [CourseManageController::class, 'create_course']);
             Route::get('/manage/{course_slug}', [CourseManageController::class, 'get_course_for_edit'])->middleware('course_access:edit');
