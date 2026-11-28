@@ -65,6 +65,8 @@ class CourseManageController extends Controller
             $course->course_name_slug = $this->uniqueCourseSlug($request->course_name_ru);
             $course->target_lang = $request->target_lang;
             $course->show_status_id = 1;
+            // Новый курс — черновик: ученики увидят его после публикации
+            $course->is_published = 0;
             $course->save();
 
             $this->saveCourseLang($course->course_id, $request);
@@ -94,6 +96,9 @@ class CourseManageController extends Controller
 
         DB::transaction(function () use ($request, $course) {
             $course->target_lang = $request->target_lang;
+            if ($request->has('is_published')) {
+                $course->is_published = $request->boolean('is_published') ? 1 : 0;
+            }
 
             if ($request->hasFile('poster')) {
                 $old = $course->course_poster_file;
@@ -126,6 +131,7 @@ class CourseManageController extends Controller
         return response()->json([
             'course_name_slug' => $course->course_name_slug,
             'target_lang' => $course->target_lang,
+            'is_published' => (bool) $course->is_published,
             'course_poster_file' => $course->course_poster_file,
             'course_name_ru' => optional($byLang->get('ru'))->course_name,
             'course_name_kk' => optional($byLang->get('kk'))->course_name,
@@ -196,6 +202,21 @@ class CourseManageController extends Controller
             'level_description_ru' => optional($byLang->get('ru'))->level_description,
             'level_description_kk' => optional($byLang->get('kk'))->level_description,
         ], 200);
+    }
+
+    /** Опубликовать курс или вернуть в черновики (is_published = 1 / 0) */
+    public function publish_course(Request $request)
+    {
+        $validator = Validator::make($request->all(), ['is_published' => 'required|boolean']);
+        if ($validator->fails()) {
+            return response()->json($validator->errors(), 422);
+        }
+
+        $course = Course::where('course_name_slug', $request->course_slug)->firstOrFail();
+        $course->is_published = $request->boolean('is_published') ? 1 : 0;
+        $course->save();
+
+        return response()->json(['is_published' => (bool) $course->is_published], 200);
     }
 
     /**
@@ -352,6 +373,7 @@ class CourseManageController extends Controller
             'course_description_kk' => 'nullable|string|max:1000',
             'target_lang' => ['required', Rule::in(array_keys(config('course_languages')))],
             'poster' => 'nullable|file|mimes:jpeg,jpg,png,webp|max:5120',
+            'is_published' => 'nullable|boolean',
         ];
     }
 

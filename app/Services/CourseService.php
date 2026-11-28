@@ -48,6 +48,7 @@ class CourseService
             'courses.school_id',
             'course_school.school_name',
             'courses.target_lang',
+            'courses.is_published',
             'courses_lang.course_name'
         )
         ->distinct()
@@ -103,6 +104,7 @@ class CourseService
             'courses.school_id',
             'course_school.school_name',
             'courses.target_lang',
+            'courses.is_published',
             'courses_lang.course_name',
             'courses_lang.course_description'
         )

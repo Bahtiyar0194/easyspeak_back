@@ -632,7 +632,7 @@ class ConferenceController extends Controller
                 'conferences.conference_id',
             )
             ->where('conferences.uuid', '=', $request->conference_id)
-            ->first();
+            ->firstOrFail();
             
             $conference_task = new ConferenceTask();
             $conference_task->conference_id = $conference->conference_id;

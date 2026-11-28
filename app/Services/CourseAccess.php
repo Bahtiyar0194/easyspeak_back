@@ -24,6 +24,9 @@ class CourseAccess
 {
     const EDITOR_ROLES = ['school_owner', 'methodist'];
 
+    // Видят черновики курсов своей школы
+    const DRAFT_VIEWER_ROLES = ['school_owner', 'school_admin', 'mentor', 'methodist'];
+
     public function isSuperAdmin(?User $user): bool
     {
         return $user !== null && $user->hasRole('super_admin');
@@ -35,7 +38,7 @@ class CourseAccess
         if (!$courseId) {
             return null;
         }
-        return DB::table('courses')->where('course_id', $courseId)->first(['course_id', 'school_id']);
+        return DB::table('courses')->where('course_id', $courseId)->first(['course_id', 'school_id', 'is_published']);
     }
 
     public function canView(?User $user, ?object $course): bool
@@ -46,10 +49,36 @@ class CourseAccess
         if ($this->isSuperAdmin($user)) {
             return true;
         }
-        if ($course->school_id === null) {
+        if ($course->school_id !== null
+            && ($user === null || (int) $course->school_id !== (int) $user->school_id)) {
+            return false;
+        }
+
+        // Черновик: сотрудники школы курса и ученики её групп на этом курсе
+        // (иначе сорвался бы уже назначенный урок)
+        if (!property_exists($course, 'is_published') && isset($course->course_id)) {
+            $course = $this->findCourse($course->course_id) ?? $course;
+        }
+        if ((int) ($course->is_published ?? 1) === 1) {
             return true;
         }
-        return $user !== null && (int) $course->school_id === (int) $user->school_id;
+        if ($user === null || $course->school_id === null) {
+            return false;
+        }
+        return $user->hasRole(self::DRAFT_VIEWER_ROLES)
+            || $this->isGroupMember($user, $course->course_id);
+    }
+
+    /** Ученик состоит в активной группе на уровне курса */
+    public function isGroupMember(User $user, $courseId): bool
+    {
+        return DB::table('group_members')
+            ->join('groups', 'groups.group_id', '=', 'group_members.group_id')
+            ->join('course_levels', 'course_levels.level_id', '=', 'groups.level_id')
+            ->where('group_members.member_id', $user->user_id)
+            ->where('group_members.status_type_id', 1)
+            ->where('course_levels.course_id', $courseId)
+            ->exists();
     }
 
     public function canEdit(?User $user, ?object $course): bool
@@ -76,11 +105,36 @@ class CourseAccess
         if ($this->isSuperAdmin($user)) {
             return $query;
         }
-        return $query->where(function ($q) use ($user, $column) {
-            $q->whereNull($column);
-            if ($user !== null) {
-                $q->orWhere($column, $user->school_id);
+
+        $table = explode('.', $column)[0];
+        $published = $table . '.is_published';
+        $courseId = $table . '.course_id';
+
+        return $query->where(function ($q) use ($user, $column, $published, $courseId) {
+            // Курсы платформы — только опубликованные (черновики платформы видит суперадмин)
+            $q->where(function ($p) use ($column, $published) {
+                $p->whereNull($column)->where($published, 1);
+            });
+            if ($user === null) {
+                return;
             }
+            $q->orWhere(function ($own) use ($user, $column, $published, $courseId) {
+                $own->where($column, $user->school_id);
+                // Черновик своей школы: сотрудникам — всегда, ученику — если он в группе курса
+                if (!$user->hasRole(self::DRAFT_VIEWER_ROLES)) {
+                    $own->where(function ($d) use ($user, $published, $courseId) {
+                        $d->where($published, 1)->orWhereExists(function ($g) use ($user, $courseId) {
+                            $g->select(DB::raw(1))
+                                ->from('group_members')
+                                ->join('groups', 'groups.group_id', '=', 'group_members.group_id')
+                                ->join('course_levels as draft_levels', 'draft_levels.level_id', '=', 'groups.level_id')
+                                ->where('group_members.member_id', $user->user_id)
+                                ->where('group_members.status_type_id', 1)
+                                ->whereColumn('draft_levels.course_id', $courseId);
+                        });
+                    });
+                }
+            });
         });
     }
 

@@ -47,6 +47,7 @@ class GroupController extends Controller
         ->where('courses_lang.lang_id', '=', $language->lang_id)
         ->select(
             'courses.course_id',
+            'courses.is_published',
             'courses_lang.course_name'
         )
         ->distinct()
