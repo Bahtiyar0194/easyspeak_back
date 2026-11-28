@@ -27,6 +27,9 @@ class CourseAccess
     // Видят черновики курсов своей школы
     const DRAFT_VIEWER_ROLES = ['school_owner', 'school_admin', 'mentor', 'methodist'];
 
+    /** school_id => скрыла ли школа курсы EasySpeak (на время жизни объекта) */
+    protected $hidesPlatformCache = [];
+
     public function isSuperAdmin(?User $user): bool
     {
         return $user !== null && $user->hasRole('super_admin');
@@ -41,7 +44,11 @@ class CourseAccess
         return DB::table('courses')->where('course_id', $courseId)->first(['course_id', 'school_id', 'is_published']);
     }
 
-    public function canView(?User $user, ?object $course): bool
+    /**
+     * $forResources — проверка ради слов / фраз курса (образовательная программа):
+     * курсы EasySpeak, скрытые школой, остаются источником ресурсов
+     */
+    public function canView(?User $user, ?object $course, bool $forResources = false): bool
     {
         if (!$course) {
             return false;
@@ -51,6 +58,9 @@ class CourseAccess
         }
         if ($course->school_id !== null
             && ($user === null || (int) $course->school_id !== (int) $user->school_id)) {
+            return false;
+        }
+        if ($course->school_id === null && !$forResources && $this->schoolHidesPlatform($user)) {
             return false;
         }
 
@@ -67,6 +77,20 @@ class CourseAccess
         }
         return $user->hasRole(self::DRAFT_VIEWER_ROLES)
             || $this->isGroupMember($user, $course->course_id);
+    }
+
+    /** Школа пользователя скрыла курсы EasySpeak (суперадмину — никогда) */
+    public function schoolHidesPlatform(?User $user): bool
+    {
+        if ($user === null || !$user->school_id || $this->isSuperAdmin($user)) {
+            return false;
+        }
+        if (!array_key_exists($user->school_id, $this->hidesPlatformCache)) {
+            $this->hidesPlatformCache[$user->school_id] = (bool) DB::table('schools')
+                ->where('school_id', $user->school_id)
+                ->value('hide_platform_courses');
+        }
+        return $this->hidesPlatformCache[$user->school_id];
     }
 
     /** Ученик состоит в активной группе на уровне курса */
@@ -100,7 +124,7 @@ class CourseAccess
      * Ограничить запрос курсами, которые видит пользователь.
      * $column — колонка courses.school_id в запросе (с алиасом таблицы)
      */
-    public function scopeVisible($query, ?User $user, string $column = 'courses.school_id')
+    public function scopeVisible($query, ?User $user, string $column = 'courses.school_id', bool $forResources = false)
     {
         if ($this->isSuperAdmin($user)) {
             return $query;
@@ -109,11 +133,16 @@ class CourseAccess
         $table = explode('.', $column)[0];
         $published = $table . '.is_published';
         $courseId = $table . '.course_id';
+        // Школа скрыла курсы EasySpeak — их нет в списках (кроме слов / фраз)
+        $platformHidden = !$forResources && $this->schoolHidesPlatform($user);
 
-        return $query->where(function ($q) use ($user, $column, $published, $courseId) {
+        return $query->where(function ($q) use ($user, $column, $published, $courseId, $platformHidden) {
             // Курсы платформы — только опубликованные (черновики платформы видит суперадмин)
-            $q->where(function ($p) use ($column, $published) {
+            $q->where(function ($p) use ($column, $published, $platformHidden) {
                 $p->whereNull($column)->where($published, 1);
+                if ($platformHidden) {
+                    $p->whereRaw('1 = 0');
+                }
             });
             if ($user === null) {
                 return;

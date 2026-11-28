@@ -62,12 +62,18 @@ class CourseAccessMiddleware
             return response()->json(['message' => 'Not found'], 404);
         }
 
+        // Только слово / фраза (образовательная программа): курс EasySpeak, скрытый
+        // школой, остаётся источником ресурсов для её заданий
+        $contentKeys = ['task_id', 'lesson_material_id', 'lesson_id', 'section_id', 'level_id', 'course_slug', 'course_id'];
+        $forResources = (!empty($params['word_id']) || !empty($params['sentence_id']))
+            && !array_filter($contentKeys, fn ($key) => !empty($params[$key]));
+
         $user = $request->user();
         foreach (array_unique(array_values($courseIds)) as $courseId) {
             $course = $this->access->findCourse($courseId);
             $allowed = $mode === 'edit'
                 ? $this->access->canEdit($user, $course)
-                : $this->access->canView($user, $course);
+                : $this->access->canView($user, $course, $forResources);
 
             if (!$allowed) {
                 return response()->json(['message' => 'Forbidden'], 403);

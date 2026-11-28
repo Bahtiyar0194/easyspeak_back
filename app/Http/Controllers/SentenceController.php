@@ -29,7 +29,7 @@ class SentenceController extends Controller
 
         $operators = Sentence::leftJoin('users', 'users.user_id', '=', 'sentences.operator_id')
         ->leftJoin('courses', 'sentences.course_id', '=', 'courses.course_id')
-        ->where(fn ($q) => app(\App\Services\CourseAccess::class)->scopeVisible($q, auth('sanctum')->user()))
+        ->where(fn ($q) => app(\App\Services\CourseAccess::class)->scopeVisible($q, auth('sanctum')->user(), 'courses.school_id', true))
         ->select(
             'users.user_id',
             'users.first_name',
@@ -45,7 +45,7 @@ class SentenceController extends Controller
         ->leftJoin('courses_lang', 'courses.course_id', '=', 'courses_lang.course_id')
         ->leftJoin('schools as course_school', 'course_school.school_id', '=', 'courses.school_id')
         // Курсы платформы и своей школы (\App\Services\CourseAccess)
-        ->where(fn ($q) => app(\App\Services\CourseAccess::class)->scopeVisible($q, auth('sanctum')->user()))
+        ->where(fn ($q) => app(\App\Services\CourseAccess::class)->scopeVisible($q, auth('sanctum')->user(), 'courses.school_id', true))
         ->where('courses_lang.lang_id', '=', $language->lang_id)
         ->select(
             'courses.course_id',
@@ -57,7 +57,7 @@ class SentenceController extends Controller
 
         $all_courses = Course::leftJoin('courses_lang', 'courses.course_id', '=', 'courses_lang.course_id')
         // Курсы платформы и своей школы (\App\Services\CourseAccess)
-        ->where(fn ($q) => app(\App\Services\CourseAccess::class)->scopeVisible($q, auth('sanctum')->user()))
+        ->where(fn ($q) => app(\App\Services\CourseAccess::class)->scopeVisible($q, auth('sanctum')->user(), 'courses.school_id', true))
         ->where('courses.show_status_id', '=', 1)
         ->where('courses_lang.lang_id', '=', $language->lang_id)
         ->select(
@@ -113,7 +113,7 @@ class SentenceController extends Controller
         ->leftJoin('courses_lang', 'courses.course_id', '=', 'courses_lang.course_id')
         ->leftJoin('schools as course_school', 'course_school.school_id', '=', 'courses.school_id')
         // Курсы платформы и своей школы (\App\Services\CourseAccess)
-        ->where(fn ($q) => app(\App\Services\CourseAccess::class)->scopeVisible($q, auth('sanctum')->user()))
+        ->where(fn ($q) => app(\App\Services\CourseAccess::class)->scopeVisible($q, auth('sanctum')->user(), 'courses.school_id', true))
         ->leftJoin('users as operator', 'sentences.operator_id', '=', 'operator.user_id')
         ->leftJoin('types_of_status', 'sentences.status_type_id', '=', 'types_of_status.status_type_id')
         ->leftJoin('types_of_status_lang', 'types_of_status.status_type_id', '=', 'types_of_status_lang.status_type_id')

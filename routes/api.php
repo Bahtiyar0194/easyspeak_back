@@ -143,6 +143,9 @@ Route::group([
             Route::post('/delete_logo/{logo_variable}', [SchoolController::class, 'delete_logo']);
             Route::post('/upload_favicon', [SchoolController::class, 'upload_favicon']);
             Route::post('/delete_favicon', [SchoolController::class, 'delete_favicon']);
+            // Скрыть курсы EasySpeak для школы
+            Route::get('/platform_courses', [\App\Http\Controllers\SchoolCoursesController::class, 'get_platform_courses']);
+            Route::post('/platform_courses', [\App\Http\Controllers\SchoolCoursesController::class, 'set_platform_courses']);
         });
     });
 
