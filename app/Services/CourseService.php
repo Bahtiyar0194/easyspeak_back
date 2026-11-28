@@ -36,6 +36,7 @@ class CourseService
         $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
 
         $courses = Course::leftJoin('courses_lang', 'courses.course_id', '=', 'courses_lang.course_id')
+        ->leftJoin('schools as course_school', 'course_school.school_id', '=', 'courses.school_id')
         // Курсы платформы и своей школы (\App\Services\CourseAccess)
         ->where(fn ($q) => app(\App\Services\CourseAccess::class)->scopeVisible($q, auth('sanctum')->user()))
         ->where('courses.show_status_id', '=', 1)
@@ -45,6 +46,7 @@ class CourseService
             'courses.course_name_slug',
             'courses.course_poster_file',
             'courses.school_id',
+            'course_school.school_name',
             'courses.target_lang',
             'courses_lang.course_name'
         )
@@ -88,6 +90,7 @@ class CourseService
 
     public function getCourse($course_slug, $language_id){
         $course = Course::leftJoin('courses_lang', 'courses.course_id', '=', 'courses_lang.course_id')
+        ->leftJoin('schools as course_school', 'course_school.school_id', '=', 'courses.school_id')
         // Курсы платформы и своей школы (\App\Services\CourseAccess)
         ->where(fn ($q) => app(\App\Services\CourseAccess::class)->scopeVisible($q, auth('sanctum')->user()))
         ->where('courses.course_name_slug', '=', $course_slug)
@@ -98,6 +101,7 @@ class CourseService
             'courses.course_name_slug',
             'courses.course_poster_file',
             'courses.school_id',
+            'course_school.school_name',
             'courses.target_lang',
             'courses_lang.course_name',
             'courses_lang.course_description'

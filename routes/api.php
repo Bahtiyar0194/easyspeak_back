@@ -235,6 +235,8 @@ Route::group([
             Route::get('/manage/{course_slug}', [CourseManageController::class, 'get_course_for_edit'])->middleware('course_access:edit');
             Route::post('/manage/{course_slug}/update', [CourseManageController::class, 'update_course'])->middleware('course_access:edit');
             Route::post('/manage/{course_slug}/add_level', [CourseManageController::class, 'add_level'])->middleware('course_access:edit');
+            Route::post('/manage/{course_slug}/delete', [CourseManageController::class, 'delete_course'])->middleware('course_access:edit');
+            Route::post('/manage/{course_slug}/{level_slug}/delete', [CourseManageController::class, 'delete_level'])->middleware('course_access:edit');
             Route::get('/manage/{course_slug}/{level_slug}', [CourseManageController::class, 'get_level_for_edit'])->middleware('course_access:edit');
             Route::post('/manage/{course_slug}/{level_slug}/update', [CourseManageController::class, 'update_level'])->middleware('course_access:edit');
             Route::get('/get_levels/{course_slug}', [CourseController::class, 'get_levels'])->middleware('course_access:view');

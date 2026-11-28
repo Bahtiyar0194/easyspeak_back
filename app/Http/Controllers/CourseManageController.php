@@ -198,7 +198,144 @@ class CourseManageController extends Controller
         ], 200);
     }
 
+    /**
+     * Удалить курс целиком (уровни, разделы, уроки, задания, слова и фразы курса).
+     * Нельзя, если по курсу уже учатся (см. deleteBlocker)
+     */
+    public function delete_course(Request $request)
+    {
+        $course = Course::where('course_name_slug', $request->course_slug)->firstOrFail();
+        $levelIds = CourseLevel::where('course_id', $course->course_id)->pluck('level_id')->all();
+
+        $reason = $this->deleteBlocker($levelIds);
+        if (!$reason && DB::table('quiz_levels')->where('course_id', $course->course_id)->exists()) {
+            $reason = 'has_quiz';
+        }
+        $wordIds = DB::table('dictionary')->where('course_id', $course->course_id)->pluck('word_id')->all();
+        $sentenceIds = DB::table('sentences')->where('course_id', $course->course_id)->pluck('sentence_id')->all();
+
+        // Слова и фразы курса удаляются вместе с ним — и каскадом пропали бы
+        // из заданий других курсов (слова платформы берут школы)
+        if (!$reason && $this->usedInOtherCourses($course->course_id, $wordIds, $sentenceIds)) {
+            $reason = 'resources_in_use';
+        }
+        if ($reason) {
+            return response()->json(['reason' => $reason], 409);
+        }
+
+        $poster = $course->course_poster_file;
+        DB::transaction(function () use ($course, $wordIds, $sentenceIds) {
+            // У переводов внешний ключ без каскада
+            if ($wordIds) {
+                DB::table('dictionary_translate')->whereIn('word_id', $wordIds)->delete();
+            }
+            if ($sentenceIds) {
+                DB::table('sentences_translate')->whereIn('sentence_id', $sentenceIds)->delete();
+            }
+            $course->delete();
+        });
+        $this->deletePoster($poster);
+
+        return response()->json('success', 200);
+    }
+
+    public function delete_level(Request $request)
+    {
+        $course = Course::where('course_name_slug', $request->course_slug)->firstOrFail();
+        $level = CourseLevel::where('course_id', $course->course_id)
+            ->where('level_slug', $request->level_slug)
+            ->firstOrFail();
+
+        $reason = $this->deleteBlocker([$level->level_id]);
+        if ($reason) {
+            return response()->json(['reason' => $reason], 409);
+        }
+
+        DB::transaction(function () use ($level) {
+            $level->delete();
+        });
+
+        return response()->json('success', 200);
+    }
+
     // ===== Вспомогательное =====
+
+    /**
+     * Почему уровни нельзя удалить: удаление каскадом снесло бы группы,
+     * конференции, оплаты и прогресс учеников. null — можно удалять
+     */
+    protected function deleteBlocker(array $levelIds): ?string
+    {
+        if (!$levelIds) {
+            return null;
+        }
+
+        if (DB::table('groups')->whereIn('level_id', $levelIds)->exists()) {
+            return 'has_groups';
+        }
+
+        $lessonIds = DB::table('lessons')
+            ->join('course_sections', 'course_sections.section_id', '=', 'lessons.section_id')
+            ->whereIn('course_sections.level_id', $levelIds)
+            ->pluck('lessons.lesson_id')
+            ->all();
+
+        $hasLearners = DB::table('learner_level_payments')->whereIn('level_id', $levelIds)->exists()
+            || DB::table('b2c_conferences_levels')->whereIn('level_id', $levelIds)->exists()
+            || ($lessonIds && (
+                DB::table('lesson_progress')->whereIn('lesson_id', $lessonIds)->exists()
+                || DB::table('bought_lessons')->whereIn('lesson_id', $lessonIds)->exists()
+                || DB::table('conferences')->whereIn('lesson_id', $lessonIds)->exists()
+                || DB::table('user_quiz_result')->whereIn('lesson_id', $lessonIds)->exists()
+                || DB::table('completed_tasks')
+                    ->join('tasks', 'tasks.task_id', '=', 'completed_tasks.task_id')
+                    ->whereIn('tasks.lesson_id', $lessonIds)
+                    ->exists()
+            ));
+
+        return $hasLearners ? 'has_learners' : null;
+    }
+
+    /** Слова / фразы курса используются в заданиях или словарях уроков других курсов */
+    protected function usedInOtherCourses($courseId, array $wordIds, array $sentenceIds): bool
+    {
+        $lessonCourse = function ($query, string $lessonColumn) use ($courseId) {
+            return $query
+                ->join('lessons', 'lessons.lesson_id', '=', $lessonColumn)
+                ->join('course_sections', 'course_sections.section_id', '=', 'lessons.section_id')
+                ->join('course_levels', 'course_levels.level_id', '=', 'course_sections.level_id')
+                ->where('course_levels.course_id', '!=', $courseId)
+                ->exists();
+        };
+
+        if ($wordIds) {
+            if ($lessonCourse(
+                DB::table('task_words')->join('tasks', 'tasks.task_id', '=', 'task_words.task_id')
+                    ->whereIn('task_words.word_id', $wordIds),
+                'tasks.lesson_id'
+            )) {
+                return true;
+            }
+            if ($lessonCourse(
+                DB::table('lesson_dictionary')
+                    ->join('lesson_dictionary_category', 'lesson_dictionary_category.category_id', '=', 'lesson_dictionary.category_id')
+                    ->whereIn('lesson_dictionary.word_id', $wordIds),
+                'lesson_dictionary_category.lesson_id'
+            )) {
+                return true;
+            }
+        }
+
+        if ($sentenceIds && $lessonCourse(
+            DB::table('task_sentences')->join('tasks', 'tasks.task_id', '=', 'task_sentences.task_id')
+                ->whereIn('task_sentences.sentence_id', $sentenceIds),
+            'tasks.lesson_id'
+        )) {
+            return true;
+        }
+
+        return false;
+    }
 
     /** Создавать курсы: суперадмин (курс платформы), владелец и методист (курс школы) */
     protected function canCreate($user): bool

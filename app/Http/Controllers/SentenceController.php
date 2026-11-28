@@ -28,6 +28,8 @@ class SentenceController extends Controller
         $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
 
         $operators = Sentence::leftJoin('users', 'users.user_id', '=', 'sentences.operator_id')
+        ->leftJoin('courses', 'sentences.course_id', '=', 'courses.course_id')
+        ->where(fn ($q) => app(\App\Services\CourseAccess::class)->scopeVisible($q, auth('sanctum')->user()))
         ->select(
             'users.user_id',
             'users.first_name',
@@ -41,6 +43,7 @@ class SentenceController extends Controller
 
         $courses = Sentence::leftJoin('courses', 'sentences.course_id', '=', 'courses.course_id')
         ->leftJoin('courses_lang', 'courses.course_id', '=', 'courses_lang.course_id')
+        ->leftJoin('schools as course_school', 'course_school.school_id', '=', 'courses.school_id')
         // Курсы платформы и своей школы (\App\Services\CourseAccess)
         ->where(fn ($q) => app(\App\Services\CourseAccess::class)->scopeVisible($q, auth('sanctum')->user()))
         ->where('courses_lang.lang_id', '=', $language->lang_id)
@@ -59,11 +62,18 @@ class SentenceController extends Controller
         ->where('courses_lang.lang_id', '=', $language->lang_id)
         ->select(
             'courses.course_id',
+            'courses.school_id',
             'courses_lang.course_name'
         )
         ->distinct()
         ->orderBy('courses.course_id', 'asc')
         ->get();
+
+        // Курсы, в которые пользователь может добавлять и переносить записи
+        $access = app(\App\Services\CourseAccess::class);
+        $editable_courses = $all_courses
+            ->filter(fn ($course) => $access->canEdit(auth('sanctum')->user(), $course))
+            ->values();
 
         // Получаем статусы пользователя
         $statuses = DB::table('sentences')
@@ -80,6 +90,7 @@ class SentenceController extends Controller
         $attributes = new \stdClass();
 
         $attributes->all_courses = $all_courses;
+        $attributes->editable_courses = $editable_courses;
         $attributes->courses = $courses;
         $attributes->operators = $operators;
         $attributes->statuses = $statuses;
@@ -100,6 +111,7 @@ class SentenceController extends Controller
 
         $sentences = Sentence::leftJoin('courses', 'sentences.course_id', '=', 'courses.course_id')
         ->leftJoin('courses_lang', 'courses.course_id', '=', 'courses_lang.course_id')
+        ->leftJoin('schools as course_school', 'course_school.school_id', '=', 'courses.school_id')
         // Курсы платформы и своей школы (\App\Services\CourseAccess)
         ->where(fn ($q) => app(\App\Services\CourseAccess::class)->scopeVisible($q, auth('sanctum')->user()))
         ->leftJoin('users as operator', 'sentences.operator_id', '=', 'operator.user_id')
@@ -114,6 +126,8 @@ class SentenceController extends Controller
             'audio_file.target as audio_file',
             'sentences.created_at',
             'courses_lang.course_name',
+            'courses.school_id as course_school_id',
+            'course_school.school_name as course_school_name',
             'operator.first_name as operator_first_name',
             'operator.last_name as operator_last_name',
             'operator.avatar as operator_avatar',
@@ -124,6 +138,13 @@ class SentenceController extends Controller
         ->where('courses_lang.lang_id', '=', $language->lang_id)
         ->distinct()
         ->orderBy($sortKey, $sortDirection);
+
+        // Фильтр по владельцу: platform — записи EasySpeak, own — своей школы
+        if ($request->owner === 'platform') {
+            $sentences->whereNull('courses.school_id');
+        } elseif ($request->owner === 'own') {
+            $sentences->whereNotNull('courses.school_id');
+        }
 
         // Применяем фильтрацию по параметрам из запроса
         $sentence = $request->sentence;
@@ -170,7 +191,10 @@ class SentenceController extends Controller
         }
 
         // Возвращаем пагинированный результат
-        return response()->json($sentences->paginate($per_page)->onEachSide(1), 200);
+        $page = $sentences->paginate($per_page)->onEachSide(1);
+        $page->getCollection()->transform(fn ($item) => $this->markOwner($item));
+
+        return response()->json($page, 200);
     }
 
     public function get_sentence(Request $request)
@@ -180,6 +204,7 @@ class SentenceController extends Controller
 
         $sentence = Sentence::leftJoin('courses', 'sentences.course_id', '=', 'courses.course_id')
         ->leftJoin('courses_lang', 'courses.course_id', '=', 'courses_lang.course_id')
+        ->leftJoin('schools as course_school', 'course_school.school_id', '=', 'courses.school_id')
         ->leftJoin('types_of_status', 'sentences.status_type_id', '=', 'types_of_status.status_type_id')
         ->leftJoin('types_of_status_lang', 'types_of_status.status_type_id', '=', 'types_of_status_lang.status_type_id')
         ->leftJoin('files as image_file', 'sentences.image_file_id', '=', 'image_file.file_id')
@@ -193,6 +218,8 @@ class SentenceController extends Controller
             'sentences.operator_id',
             'sentences.course_id',
             'courses_lang.course_name',
+            'courses.school_id as course_school_id',
+            'course_school.school_name as course_school_name',
             'types_of_status.color as status_color',
             'types_of_status_lang.status_type_name'
         )            
@@ -214,6 +241,10 @@ class SentenceController extends Controller
 
         $sentence->operator = $operator->only(['last_name', 'first_name', 'avatar']);
         $sentence->translates = $translates;
+
+        if ($sentence) {
+            $this->markOwner($sentence);
+        }
 
         return response()->json($sentence, 200);
     }
@@ -434,5 +465,14 @@ class SentenceController extends Controller
     
             return response()->json($edit_sentence, 200);
         }
+    }
+
+    /** is_platform — запись курса EasySpeak; can_edit — можно править (курс свой) */
+    protected function markOwner($item)
+    {
+        $item->is_platform = $item->course_school_id === null;
+        $item->can_edit = app(\App\Services\CourseAccess::class)
+            ->canEdit(auth('sanctum')->user(), (object) ['school_id' => $item->course_school_id]);
+        return $item;
     }
 }

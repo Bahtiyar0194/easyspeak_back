@@ -72,6 +72,11 @@ class CourseAccessMiddleware
             if (!$allowed) {
                 return response()->json(['message' => 'Forbidden'], 403);
             }
+
+            // В контент курса — только файлы, слова и фразы платформы или школы этого курса
+            if ($mode === 'edit' && !$this->access->requestRefsAllowed($request, $course)) {
+                return response()->json(['message' => 'Forbidden resource'], 403);
+            }
         }
 
         return $next($request);

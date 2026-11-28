@@ -86,7 +86,8 @@ class CourseAccess
 
     // ===== Файлы =====
     // files.school_id = NULL — файл платформы (загрузил суперадмин), число — школы.
-    // Библиотека и правка файлов: суперадмин — файлы платформы, школа — свои
+    // Библиотека: суперадмин — файлы платформы; школа — файлы платформы (только
+    // выбрать) и свои. Правка файла — только своего (суперадмин — платформы)
 
     public function scopeOwnFiles($query, ?User $user, string $column = 'files.school_id')
     {
@@ -94,6 +95,91 @@ class CourseAccess
             return $query->whereNull($column);
         }
         return $query->where($column, $user ? $user->school_id : 0);
+    }
+
+    /** Файлы, которые пользователь видит в библиотеке и может выбрать */
+    public function scopeLibraryFiles($query, ?User $user, string $column = 'files.school_id')
+    {
+        if ($this->isSuperAdmin($user)) {
+            return $query->whereNull($column);
+        }
+        return $query->where(function ($q) use ($user, $column) {
+            $q->whereNull($column);
+            if ($user !== null) {
+                $q->orWhere($column, $user->school_id);
+            }
+        });
+    }
+
+    /**
+     * Ссылки из запроса на файлы, слова и фразы допустимы для курса:
+     * ресурс платформы или школы этого курса. Курсу платформы — только
+     * ресурсы платформы (иначе удаление школы сломало бы контент платформы).
+     * Несуществующие id пропускаем — их отклонит сама проверка запроса
+     */
+    public function requestRefsAllowed($request, object $course): bool
+    {
+        $school = $course->school_id;
+
+        $fileIds = [];
+        foreach ($request->all() as $key => $value) {
+            if (!is_string($key) || !preg_match('/(^|_)file_id$|file_from_library/', $key)) {
+                continue;
+            }
+            foreach ((array) $value as $id) {
+                if (is_numeric($id)) {
+                    $fileIds[] = (int) $id;
+                }
+            }
+        }
+
+        $wordIds = $this->jsonIds($request->input('words'), 'word_id');
+        $sentenceIds = $this->jsonIds($request->input('sentences'), 'sentence_id');
+
+        $foreign = function ($query, string $column) use ($school) {
+            $query->whereNotNull($column);
+            if ($school !== null) {
+                $query->where($column, '!=', $school);
+            }
+            return $query->exists();
+        };
+
+        if ($fileIds && $foreign(DB::table('files')->whereIn('file_id', $fileIds), 'files.school_id')) {
+            return false;
+        }
+        if ($wordIds && $foreign(
+            DB::table('dictionary')->join('courses', 'courses.course_id', '=', 'dictionary.course_id')
+                ->whereIn('dictionary.word_id', $wordIds),
+            'courses.school_id'
+        )) {
+            return false;
+        }
+        if ($sentenceIds && $foreign(
+            DB::table('sentences')->join('courses', 'courses.course_id', '=', 'sentences.course_id')
+                ->whereIn('sentences.sentence_id', $sentenceIds),
+            'courses.school_id'
+        )) {
+            return false;
+        }
+
+        return true;
+    }
+
+    /** id из JSON-массива объектов (поле words / sentences в запросе) */
+    protected function jsonIds($json, string $field): array
+    {
+        $items = is_string($json) ? json_decode($json) : $json;
+        if (!is_array($items)) {
+            return [];
+        }
+        $ids = [];
+        foreach ($items as $item) {
+            $id = is_object($item) ? ($item->$field ?? null) : (is_array($item) ? ($item[$field] ?? null) : null);
+            if (is_numeric($id)) {
+                $ids[] = (int) $id;
+            }
+        }
+        return $ids;
     }
 
     public function canEditFile(?User $user, $file): bool

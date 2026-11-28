@@ -56,7 +56,8 @@ class MediaController extends Controller
         ->get();
 
         $attributes = new \stdClass();
-        $attributes->disk = $disk;
+        // Диск сервера — общий на всю платформу, школам его не показываем
+        $attributes->disk = app(\App\Services\CourseAccess::class)->isSuperAdmin(auth()->user()) ? $disk : null;
         $attributes->all_file_types = $all_file_types;
 
         return response()->json($attributes, 200);
@@ -81,6 +82,7 @@ class MediaController extends Controller
             'files.processing',
             'files.material_type_id',
             'files.created_at',
+            'files.school_id',
             'types_of_materials.icon',
             'types_of_materials.material_type_slug',
             'types_of_materials_lang.material_type_name'
@@ -90,8 +92,18 @@ class MediaController extends Controller
         ->distinct()
         ->orderBy($sortKey, $sortDirection);
 
-        // Библиотека школы: только её файлы (у суперадмина — файлы платформы)
-        app(\App\Services\CourseAccess::class)->scopeOwnFiles($files, auth()->user());
+        // Библиотека школы: файлы платформы (только выбрать) и свои;
+        // у суперадмина — файлы платформы
+        $access = app(\App\Services\CourseAccess::class);
+        $user = auth()->user();
+        $access->scopeLibraryFiles($files, $user);
+
+        // Фильтр по владельцу: platform — файлы EasySpeak, own — файлы школы
+        if ($request->owner === 'platform') {
+            $files->whereNull('files.school_id');
+        } elseif ($request->owner === 'own') {
+            $access->scopeOwnFiles($files, $user);
+        }
 
         // Применяем фильтрацию по параметрам из запроса
         $file_name = $request->file_name;
@@ -124,8 +136,14 @@ class MediaController extends Controller
             $files->where('files.created_at', '<=', $created_at_to . ' 23:59:59');
         }
 
-        // Возвращаем пагинированный результат
-        return response()->json($files->paginate($per_page)->onEachSide(1), 200);
+        $page = $files->paginate($per_page)->onEachSide(1);
+        $page->getCollection()->transform(function ($file) use ($access, $user) {
+            $file->is_platform = $file->school_id === null;
+            $file->can_edit = $access->canEditFile($user, $file);
+            return $file;
+        });
+
+        return response()->json($page, 200);
     }
 
     public function get_file_info(Request $request)
@@ -153,6 +171,12 @@ class MediaController extends Controller
         if (!isset($file)) {
             return response()->json(['status' => 'error', 'message' => 'File not found in DB'], 404);
         }
+
+        // Чей файл и можно ли его заменять/конвертировать (кнопки в библиотеке)
+        $schoolId = MediaFile::where('file_id', $file->file_id)->value('school_id');
+        $file->is_platform = $schoolId === null;
+        $file->can_edit = app(\App\Services\CourseAccess::class)
+            ->canEditFile(auth()->user(), (object) ['school_id' => $schoolId]);
 
         return response()->json($file, 200);
     }

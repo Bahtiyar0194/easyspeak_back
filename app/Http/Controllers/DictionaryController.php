@@ -33,6 +33,8 @@ class DictionaryController extends Controller
         $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
 
         $operators = Dictionary::leftJoin('users', 'users.user_id', '=', 'dictionary.operator_id')
+        ->leftJoin('courses', 'dictionary.course_id', '=', 'courses.course_id')
+        ->where(fn ($q) => app(\App\Services\CourseAccess::class)->scopeVisible($q, auth('sanctum')->user()))
         ->select(
             'users.user_id',
             'users.first_name',
@@ -46,6 +48,7 @@ class DictionaryController extends Controller
 
         $courses = Dictionary::leftJoin('courses', 'dictionary.course_id', '=', 'courses.course_id')
         ->leftJoin('courses_lang', 'courses.course_id', '=', 'courses_lang.course_id')
+        ->leftJoin('schools as course_school', 'course_school.school_id', '=', 'courses.school_id')
         // Курсы платформы и своей школы (\App\Services\CourseAccess)
         ->where(fn ($q) => app(\App\Services\CourseAccess::class)->scopeVisible($q, auth('sanctum')->user()))
         ->where('courses_lang.lang_id', '=', $language->lang_id)
@@ -64,11 +67,18 @@ class DictionaryController extends Controller
         ->where('courses_lang.lang_id', '=', $language->lang_id)
         ->select(
             'courses.course_id',
+            'courses.school_id',
             'courses_lang.course_name'
         )
         ->distinct()
         ->orderBy('courses.course_id', 'asc')
         ->get();
+
+        // Курсы, в которые пользователь может добавлять и переносить записи
+        $access = app(\App\Services\CourseAccess::class);
+        $editable_courses = $all_courses
+            ->filter(fn ($course) => $access->canEdit(auth('sanctum')->user(), $course))
+            ->values();
 
         // Получаем статусы пользователя
         $statuses = DB::table('dictionary')
@@ -85,6 +95,7 @@ class DictionaryController extends Controller
         $attributes = new \stdClass();
 
         $attributes->all_courses = $all_courses;
+        $attributes->editable_courses = $editable_courses;
         $attributes->courses = $courses;
         $attributes->operators = $operators;
         $attributes->statuses = $statuses;
@@ -105,6 +116,7 @@ class DictionaryController extends Controller
 
         $words = Dictionary::leftJoin('courses', 'dictionary.course_id', '=', 'courses.course_id')
         ->leftJoin('courses_lang', 'courses.course_id', '=', 'courses_lang.course_id')
+        ->leftJoin('schools as course_school', 'course_school.school_id', '=', 'courses.school_id')
         // Курсы платформы и своей школы (\App\Services\CourseAccess)
         ->where(fn ($q) => app(\App\Services\CourseAccess::class)->scopeVisible($q, auth('sanctum')->user()))
         ->leftJoin('users as operator', 'dictionary.operator_id', '=', 'operator.user_id')
@@ -120,6 +132,8 @@ class DictionaryController extends Controller
             'audio_file.target as audio_file',
             'dictionary.created_at',
             'courses_lang.course_name',
+            'courses.school_id as course_school_id',
+            'course_school.school_name as course_school_name',
             'operator.first_name as operator_first_name',
             'operator.last_name as operator_last_name',
             'operator.avatar as operator_avatar',
@@ -130,6 +144,13 @@ class DictionaryController extends Controller
         ->where('courses_lang.lang_id', '=', $language->lang_id)
         ->distinct()
         ->orderBy($sortKey, $sortDirection);
+
+        // Фильтр по владельцу: platform — записи EasySpeak, own — своей школы
+        if ($request->owner === 'platform') {
+            $words->whereNull('courses.school_id');
+        } elseif ($request->owner === 'own') {
+            $words->whereNotNull('courses.school_id');
+        }
 
         // Применяем фильтрацию по параметрам из запроса
         $word = $request->word;
@@ -182,7 +203,10 @@ class DictionaryController extends Controller
         }
 
         // Возвращаем пагинированный результат
-        return response()->json($words->paginate($per_page)->onEachSide(1), 200);
+        $page = $words->paginate($per_page)->onEachSide(1);
+        $page->getCollection()->transform(fn ($item) => $this->markOwner($item));
+
+        return response()->json($page, 200);
     }
 
     public function get_word(Request $request)
@@ -192,6 +216,7 @@ class DictionaryController extends Controller
 
         $word = Dictionary::leftJoin('courses', 'dictionary.course_id', '=', 'courses.course_id')
         ->leftJoin('courses_lang', 'courses.course_id', '=', 'courses_lang.course_id')
+        ->leftJoin('schools as course_school', 'course_school.school_id', '=', 'courses.school_id')
         ->leftJoin('types_of_status', 'dictionary.status_type_id', '=', 'types_of_status.status_type_id')
         ->leftJoin('types_of_status_lang', 'types_of_status.status_type_id', '=', 'types_of_status_lang.status_type_id')
         ->leftJoin('files as image_file', 'dictionary.image_file_id', '=', 'image_file.file_id')
@@ -206,6 +231,8 @@ class DictionaryController extends Controller
             'dictionary.operator_id',
             'dictionary.course_id',
             'courses_lang.course_name',
+            'courses.school_id as course_school_id',
+            'course_school.school_name as course_school_name',
             'types_of_status.color as status_color',
             'types_of_status_lang.status_type_name'
         )            
@@ -227,6 +254,10 @@ class DictionaryController extends Controller
 
         $word->operator = $operator->only(['last_name', 'first_name', 'avatar']);
         $word->translates = $translates;
+
+        if ($word) {
+            $this->markOwner($word);
+        }
 
         return response()->json($word, 200);
     }
@@ -649,5 +680,14 @@ class DictionaryController extends Controller
         }
         
         return response()->json($categories, 200);
+    }
+
+    /** is_platform — запись курса EasySpeak; can_edit — можно править (курс свой) */
+    protected function markOwner($item)
+    {
+        $item->is_platform = $item->course_school_id === null;
+        $item->can_edit = app(\App\Services\CourseAccess::class)
+            ->canEdit(auth('sanctum')->user(), (object) ['school_id' => $item->course_school_id]);
+        return $item;
     }
 }
