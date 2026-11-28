@@ -68,6 +68,7 @@ class DictionaryController extends Controller
         ->select(
             'courses.course_id',
             'courses.school_id',
+            'courses.target_lang',
             'courses_lang.course_name'
         )
         ->distinct()

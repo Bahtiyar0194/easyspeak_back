@@ -43,5 +43,6 @@ return [
         'description' => 'Нажмите кнопку ниже для входа через Telegram',
         'button'      => 'Войти через Telegram',
         'script_error' => 'Telegram API еще не загружен. Повторите попытку позже.'
-    ]
+    ],
+    'task_type_not_for_language' => 'Этот тип задания не подходит изучаемому языку курса.',
 ];

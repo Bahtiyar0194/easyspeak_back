@@ -7,6 +7,7 @@ use App\Models\SpeakingExplain;
 use App\Models\MediaFile;
 
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Storage;
@@ -39,23 +40,126 @@ class SpeakingController extends Controller
         ];
     }
 
+    /**
+     * Языки для переключателя Speaky: изучаемые языки курсов, которые видит
+     * ученик. По умолчанию — язык курса, который он проходил последним
+     */
+    public function languages(Request $request)
+    {
+        $codes = $this->learnerLanguageCodes();
+        $lang = $request->header('Accept-Language') === 'kk' ? 'kk' : 'ru';
+
+        return response()->json([
+            'languages' => collect($codes)->map(fn ($code) => [
+                'code' => $code,
+                'name' => config("course_languages.$code.$lang", $code),
+            ])->values(),
+            'default' => $this->defaultLanguageCode($codes),
+        ], 200);
+    }
+
+    /** Коды изучаемых языков из курсов, видимых пользователю (без курсов — английский) */
+    protected function learnerLanguageCodes(): array
+    {
+        $codes = DB::table('courses')
+            ->where(fn ($q) => app(\App\Services\CourseAccess::class)->scopeVisible($q, auth()->user()))
+            ->where('courses.show_status_id', 1)
+            ->orderBy('courses.course_id')
+            ->pluck('courses.target_lang')
+            ->filter(fn ($code) => config("course_languages.$code"))
+            ->unique()
+            ->values()
+            ->all();
+
+        return $codes ?: [\App\Services\CourseLanguage::DEFAULT];
+    }
+
+    /** Язык курса, по которому ученик занимался последним (если он среди доступных) */
+    protected function defaultLanguageCode(array $codes): string
+    {
+        $last = DB::table('lesson_progress')
+            ->join('lessons', 'lessons.lesson_id', '=', 'lesson_progress.lesson_id')
+            ->join('course_sections', 'course_sections.section_id', '=', 'lessons.section_id')
+            ->join('course_levels', 'course_levels.level_id', '=', 'course_sections.level_id')
+            ->join('courses', 'courses.course_id', '=', 'course_levels.course_id')
+            ->where('lesson_progress.learner_id', auth()->user()->user_id)
+            ->orderByDesc('lesson_progress.updated_at')
+            ->value('courses.target_lang');
+
+        return in_array($last, $codes, true) ? $last : $codes[0];
+    }
+
+    /** Язык из запроса, если он есть среди языков ученика, иначе язык по умолчанию */
+    protected function requestLanguage(Request $request): string
+    {
+        $codes = $this->learnerLanguageCodes();
+        return in_array($request->input('target_lang'), $codes, true)
+            ? $request->input('target_lang')
+            : $this->defaultLanguageCode($codes);
+    }
+
+    /**
+     * Убрать из ответа строку «[[PROFILE]] {...}» и сохранить узнанное
+     * (имя, уровень, интересы). Пустые значения прежнее не затирают
+     */
+    protected function takeProfileLine(string $answer, $userId, string $targetLang): string
+    {
+        if (!preg_match('/\[\[PROFILE\]\]\s*(\{.*?\})\s*$/su', $answer, $m)) {
+            // Модель могла написать метку без JSON — всё равно не показываем её
+            return trim(preg_replace('/\[\[PROFILE\]\].*$/su', '', $answer));
+        }
+
+        $answer = trim(substr($answer, 0, strpos($answer, $m[0])) ?: '');
+        $data = json_decode($m[1], true);
+
+        if (is_array($data)) {
+            $clean = function ($value, $max) {
+                if (is_array($value)) {
+                    $value = implode(', ', array_filter($value, 'is_string'));
+                }
+                $value = is_string($value) ? trim(strip_tags($value)) : '';
+                return ($value === '' || strtolower($value) === 'null') ? null : mb_substr($value, 0, $max);
+            };
+
+            $fields = array_filter([
+                'name' => $clean($data['name'] ?? null, 100),
+                'level' => $clean($data['level'] ?? null, 50),
+                'interests' => $clean($data['interests'] ?? null, 500),
+            ]);
+
+            if ($fields) {
+                DB::table('speaking_profiles')->updateOrInsert(
+                    ['user_id' => $userId, 'target_lang' => $targetLang],
+                    $fields + ['updated_at' => now(), 'created_at' => now()]
+                );
+            }
+        }
+
+        return $answer;
+    }
+
     public function get_chat(Request $request){
         $auth_user_id = auth()->user()->user_id;
+        $target_lang = $this->requestLanguage($request);
 
         $chat = SpeakingExplain::leftJoin('ai_explains', 'speaking_explains_chat.explain_id', '=', 'ai_explains.explain_id')
         ->leftJoin('files', 'ai_explains.audio_file_id', '=', 'files.file_id')
         ->where('speaking_explains_chat.user_id', $auth_user_id)
+        ->where('speaking_explains_chat.target_lang', $target_lang)
         ->select(
             'speaking_explains_chat.uuid',
             'speaking_explains_chat.like',
             'speaking_explains_chat.user_prompt',
+            'speaking_explains_chat.created_at',
             'ai_explains.content as ai_content',
             'files.target'
-        )
-        ->orderBy('speaking_explains_chat.id', 'asc')
-        ->get();
+        );
 
-        return response()->json($chat, 200);
+        // Последние 20, более ранние — по ?before={uuid}
+        return response()->json(
+            app(\App\Services\ChatHistory::class)->page($chat, 'speaking_explains_chat', $request),
+            200
+        );
     }
 
 
@@ -63,12 +167,14 @@ class SpeakingController extends Controller
         $text_driver = 'openai'; // 'openai' или 'gemini'
         $auth_user_id = auth()->user()->user_id;
         $user_prompt = $request->prompt;
+        $target_lang = $this->requestLanguage($request);
 
         $speech_driver = $this->speechDrivers[0];
 
-            // Берём последние 10 сообщений
+            // Берём последние 10 сообщений (разговор на этом языке)
             $oldMessages = SpeakingExplain::leftJoin('ai_explains', 'speaking_explains_chat.explain_id', '=', 'ai_explains.explain_id')
             ->where('speaking_explains_chat.user_id', $auth_user_id)
+            ->where('speaking_explains_chat.target_lang', $target_lang)
             ->select(
                 'speaking_explains_chat.user_prompt', // prompt пользователя 
                 'ai_explains.content as ai_content' // ответ от ии
@@ -118,8 +224,8 @@ class SpeakingController extends Controller
             - Do not give long grammar lectures unless the student asks or clearly needs one.\n
             - Do not overload the student with many corrections.\n
             - Focus on the most important 1–2 mistakes.\n
-            - Never interrupt the student mid-sentence.\n
-            - Be warm, positive, and professional.\n\n
+            - Be warm, positive, and professional.\n
+            - Your replies are read aloud by a voice: write plain conversational text — no markdown (no headings, lists, bold, tables) and no emoji.\n\n
             # First Interaction Flow\n
             At the beginning of the lesson:\n
             1. Greet the student warmly.\n
@@ -177,12 +283,49 @@ class SpeakingController extends Controller
             - Do not force English immediately.\n
             - Do not criticize harshly.\n
             - Do not give too many corrections at once.\n
-            - Do not ignore the student’s Russian or Kazakh request.
+            - Do not ignore the student’s Russian or Kazakh request.\n
+            - Stay on language learning. If the student asks for something unrelated (homework in other subjects, writing essays for them, unsafe or inappropriate topics), politely decline in one sentence and offer to continue practising.\n
+            - Some students are children: keep the tone friendly and appropriate.
             ";
 
+            // Что Speaky уже знает об ученике — не переспрашивает
+            $profile = DB::table('speaking_profiles')
+                ->where('user_id', $auth_user_id)
+                ->where('target_lang', $target_lang)
+                ->first();
+
+            $known = array_filter([
+                'name' => $profile->name ?? null,
+                'level' => $profile->level ?? null,
+                'interests' => $profile->interests ?? null,
+            ]);
+
+            $systemPrompt .= "\n# Student Profile (remembered from earlier conversations)\n"
+                . ($known
+                    ? json_encode($known, JSON_UNESCAPED_UNICODE) . "\nUse this; do not ask again for what is already known.\n"
+                    : "Nothing is known yet.\n")
+                . "\n# Profile Line (required)\n"
+                . "At the very end of EVERY reply add one separate line exactly like this:\n"
+                . "[[PROFILE]] {\"name\": \"...\", \"level\": \"...\", \"interests\": \"...\"}\n"
+                . "Use null for anything still unknown. This line is hidden from the student, so never mention it.";
+
+            // Другой изучаемый язык: тот же учитель, но для этого языка.
+            // Для английского промпт остаётся прежним слово в слово
+            if ($target_lang !== 'en') {
+                $languageEn = config("course_languages.$target_lang.en", 'English');
+                $languageRu = config("course_languages.$target_lang.ru", $languageEn);
+                $systemPrompt = "IMPORTANT: the target language of this tutoring session is {$languageEn} (по-русски: {$languageRu}). "
+                    . "Everything below is written for the target language: wherever it says English, use {$languageEn}. "
+                    . "Example phrases are only patterns — produce them in {$languageEn}. "
+                    . "Ask about the student's {$languageEn} level in Russian, e.g. «Какой у тебя уровень владения языком ({$languageRu}): начальный, средний или продвинутый?».\n\n"
+                    . str_replace(['English', 'английского', 'английский'], [$languageEn, 'языка', 'этот язык'], $systemPrompt);
+            }
+
             if ($text_driver === 'gemini') {
-                // Форматируем историю под Gemini
-                $contents = $oldMessages->map(function($m) {
+                // Форматируем историю под Gemini (раньше история терялась:
+                // массив собирался в локальную переменную внутри map)
+                $contents = [];
+                foreach ($oldMessages as $m) {
                     $contents[] = [
                         'role' => 'user',
                         'parts' => [['text' => $m->user_prompt]]
@@ -191,7 +334,7 @@ class SpeakingController extends Controller
                         'role' => 'model',
                         'parts' => [['text' => $m->ai_content]]
                     ];
-                })->toArray();
+                }
 
                 // Добавляем текущий вопрос
                 $contents[] = [
@@ -246,6 +389,11 @@ class SpeakingController extends Controller
                 $answer = $response->json()['choices'][0]['message']['content'] ?? null;
             }
 
+            // Строка профиля: убрать из ответа, узнанное — запомнить
+            if ($answer) {
+                $answer = $this->takeProfileLine($answer, $auth_user_id, $target_lang);
+            }
+
             if ($answer) {
                 $new_explain = new AiExplain();
                 $new_explain->content = Str::markdown($answer);
@@ -256,6 +404,7 @@ class SpeakingController extends Controller
                 $new_dialog->uuid = str_replace('-', '', (string) Str::uuid());
                 $new_dialog->user_prompt = $user_prompt;
                 $new_dialog->user_id = $auth_user_id;
+                $new_dialog->target_lang = $target_lang;
                 $new_dialog->explain_id = $new_explain->explain_id;
                 $new_dialog->save();
 
@@ -283,7 +432,15 @@ class SpeakingController extends Controller
         }
         else{
             
-            $streamResponse = $this->textToSpeechService->textToSpeechStream($speech_driver['name'], $ai_explain->content, $speech_driver['voice_id'], $speech_driver['model']);
+            // Ответ Speaky смешивает изучаемый язык и русский / казахский — каждую часть с родным произношением
+            $streamResponse = $this->textToSpeechService->textToSpeechStream(
+                $speech_driver['name'],
+                // Голосу — чистый текст: без HTML-разметки и эмодзи
+                $this->textToSpeechService->speakableText($ai_explain->content),
+                $speech_driver['voice_id'],
+                $speech_driver['model'],
+                $speaking_explain->target_lang ?? null
+            );
 
             $file_name = uniqid() . '.mp3';
             $file_path = storage_path("app/public/{$file_name}");
@@ -357,11 +514,25 @@ class SpeakingController extends Controller
         $feedback = $request->feedback;
 
         $speaking_explain = SpeakingExplain::where('uuid', $request->uuid)
+        ->where('user_id', $auth_user_id)
         ->firstOrFail();
 
         $speaking_explain->like = isset($feedback) ? $feedback : null;
         $speaking_explain->save();
 
         return response()->json('success', 200);
+    }
+
+    /**
+     * «Начать заново»: удалить свою историю разговора на этом языке.
+     * Что Speaky знает об ученике (имя, уровень, интересы) — остаётся
+     */
+    public function clear_chat(Request $request)
+    {
+        $removed = SpeakingExplain::where('user_id', auth()->user()->user_id)
+            ->where('target_lang', $this->requestLanguage($request))
+            ->delete();
+
+        return response()->json(['deleted' => $removed], 200);
     }
 }

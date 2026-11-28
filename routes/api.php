@@ -397,6 +397,7 @@ Route::group([
     ], function ($router) {
         Route::group(['middleware' => ['auth:sanctum']], function () {
             Route::get('/get_chat/{lesson_material_id}', [MaterialController::class, 'get_chat'])->middleware('course_access:view');
+            Route::post('/clear_chat/{lesson_material_id}', [MaterialController::class, 'clear_chat'])->middleware('course_access:view');
             Route::post('/explain', [MaterialController::class, 'explain']);
             Route::post('/feedback/{uuid}', [MaterialController::class, 'feedback']);
         });
@@ -408,7 +409,9 @@ Route::group([
         'prefix' => 'speaking'
     ], function ($router) {
         Route::group(['middleware' => ['auth:sanctum']], function () {
+            Route::get('/languages', [SpeakingController::class, 'languages']);
             Route::get('/get_chat', [SpeakingController::class, 'get_chat']);
+            Route::post('/clear_chat', [SpeakingController::class, 'clear_chat']);
             Route::post('/explain', [SpeakingController::class, 'explain']);
             Route::post('/feedback/{uuid}', [SpeakingController::class, 'feedback']);
         });

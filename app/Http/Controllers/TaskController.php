@@ -211,6 +211,16 @@ class TaskController extends Controller
 
         $attributes = new \stdClass();
 
+        // Для урока — только типы заданий, которые подходят изучаемому языку курса
+        if ($request->filled('lesson_id')) {
+            $languages = app(\App\Services\CourseLanguage::class);
+            $courseLanguage = $languages->forLesson($request->lesson_id);
+            $all_task_types = $all_task_types
+                ->filter(fn ($type) => $languages->taskTypeSupported($type->task_type_slug, $courseLanguage))
+                ->values();
+            $attributes->course_language = $courseLanguage;
+        }
+
         $attributes->all_task_types = $all_task_types;
         $attributes->task_types = $task_types;
         $attributes->statuses = $statuses;

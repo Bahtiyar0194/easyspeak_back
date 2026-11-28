@@ -79,6 +79,16 @@ abstract class TaskHandler
             return response()->json(['step' => ['Invalid step']], 422);
         }
 
+        // Тип задания должен подходить изучаемому языку курса (иероглифы, письмо
+        // справа налево и т.п. ломают задания на пробелы, буквы и ударение)
+        if (!$is_edit && $request->lesson_id) {
+            $languages = app(\App\Services\CourseLanguage::class);
+            $slug = DB::table('types_of_tasks')->where('task_type_id', $this->taskTypeId())->value('task_type_slug');
+            if ($slug && !$languages->taskTypeSupported($slug, $languages->forLesson($request->lesson_id))) {
+                return response()->json(['task_type' => [trans('auth.task_type_not_for_language')]], 422);
+            }
+        }
+
         // На последнем шаге перепроверяем все предыдущие: клиент мог их пропустить
         $steps_to_check = $step === $final_step ? range(1, $final_step - 1) : [$step];
 

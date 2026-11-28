@@ -15,6 +15,15 @@ class SpeechToTextController extends Controller
 
         $file = $request->file('audio');
 
+        // Подсказка модели: ученик говорит на изучаемом языке или на родном.
+        // Один язык не задаём — вопрос учителю ИИ часто задают по-русски
+        $params = ['model' => 'gpt-4o-transcribe'];
+        $target = config('course_languages.' . $request->input('target_lang') . '.en');
+        if ($target) {
+            $params['prompt'] = "The speaker is a language learner. They may speak {$target}, Russian or Kazakh, "
+                . 'sometimes mixing them. Transcribe exactly what is said, in the original language and script.';
+        }
+
         $response = Http::withToken(env('OPENAI_API_KEY'))
             ->timeout(30)
             ->retry(2, 200)
@@ -23,10 +32,7 @@ class SpeechToTextController extends Controller
                 fopen($file->getPathname(), 'r'),
                 $file->getClientOriginalName()
             )
-            ->post(env('OPENAI_API_URL') . '/audio/transcriptions', [
-                'model' => 'gpt-4o-transcribe',
-                // 'language' => 'ru', // можно не указывать
-            ]);
+            ->post(env('OPENAI_API_URL') . '/audio/transcriptions', $params);
 
         if ($response->failed()) {
             return response()->json([

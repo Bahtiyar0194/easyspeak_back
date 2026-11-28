@@ -70,7 +70,10 @@ class TextToSpeechController extends Controller
             return response()->json(trans('auth.choose_a_voice'), 422);
         }
 
-        $response = $this->textToSpeechService->textToSpeech($service, $text, $voice_id, $model);
+        // Изучаемый язык (код ISO 639-1): короткие слова не читаются с чужим акцентом
+        $language = config('course_languages.' . $request->input('lang')) ? $request->input('lang') : null;
+
+        $response = $this->textToSpeechService->textToSpeech($service, $text, $voice_id, $model, $language);
 
         if ($response->ok()) {
             return response()->json([

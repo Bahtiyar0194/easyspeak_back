@@ -202,6 +202,7 @@ class ConferenceController extends Controller
                 'types_of_lessons.lesson_type_slug',
                 'conferences.lesson_id',
                 'courses_lang.course_name',
+                'courses.target_lang',
                 'course_levels_lang.level_name',
                 'groups.group_name',
                 'conferences.mentor_id',
