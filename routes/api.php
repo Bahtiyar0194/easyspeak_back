@@ -15,6 +15,7 @@ use App\Http\Controllers\UserController;
 use App\Http\Controllers\GroupController;
 use App\Http\Controllers\OperationController;
 use App\Http\Controllers\CourseController;
+use App\Http\Controllers\CourseManageController;
 use App\Http\Controllers\DictionaryController;
 use App\Http\Controllers\SentenceController;
 use App\Http\Controllers\TaskController;
@@ -227,6 +228,15 @@ Route::group([
         Route::post('/send_request', [CourseController::class, 'send_request']);
 
         Route::group(['middleware' => ['auth:sanctum']], function () {
+            // Создание и правка курсов и уровней (CourseManageController).
+            // До общего /{course_slug}/{level_slug}/{section_id}, иначе он перехватит адреса
+            Route::get('/manage/form_attributes', [CourseManageController::class, 'get_form_attributes']);
+            Route::post('/manage/create', [CourseManageController::class, 'create_course']);
+            Route::get('/manage/{course_slug}', [CourseManageController::class, 'get_course_for_edit'])->middleware('course_access:edit');
+            Route::post('/manage/{course_slug}/update', [CourseManageController::class, 'update_course'])->middleware('course_access:edit');
+            Route::post('/manage/{course_slug}/add_level', [CourseManageController::class, 'add_level'])->middleware('course_access:edit');
+            Route::get('/manage/{course_slug}/{level_slug}', [CourseManageController::class, 'get_level_for_edit'])->middleware('course_access:edit');
+            Route::post('/manage/{course_slug}/{level_slug}/update', [CourseManageController::class, 'update_level'])->middleware('course_access:edit');
             Route::get('/get_levels/{course_slug}', [CourseController::class, 'get_levels'])->middleware('course_access:view');
             Route::get('/get_level/{course_slug}/{level_slug}', [CourseController::class, 'get_level'])->middleware('course_access:view');
             Route::get('/{course_slug}/{level_slug}/{section_id}', [CourseController::class, 'get_section'])->middleware('course_access:view');

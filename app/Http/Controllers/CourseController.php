@@ -65,6 +65,15 @@ class CourseController extends Controller
 
         $course = $this->courseService->getCourse($request->course_slug, $language->lang_id);
 
+        // Курса нет / не виден (публичный get_levels_index идёт без course_access)
+        if (!$course || $course instanceof \Illuminate\Http\JsonResponse) {
+            return response()->json(['message' => 'Course not found'], 404);
+        }
+        $access = app(\App\Services\CourseAccess::class);
+        if (!$access->canView(auth('sanctum')->user(), $access->findCourse($course->course_id))) {
+            return response()->json(['message' => 'Course not found'], 404);
+        }
+
         $levels = $this->courseService->getCourseLevels($course->course_id, $language->lang_id);
 
         if(Auth::check()){

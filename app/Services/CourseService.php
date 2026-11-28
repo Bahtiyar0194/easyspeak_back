@@ -43,11 +43,21 @@ class CourseService
         ->select(
             'courses.course_id',
             'courses.course_name_slug',
+            'courses.course_poster_file',
+            'courses.school_id',
+            'courses.target_lang',
             'courses_lang.course_name'
         )
         ->distinct()
         ->orderBy('courses.course_id', 'asc')
         ->get();
+
+        // Можно ли пользователю менять курс (кнопки «Редактировать» и т.п.)
+        $access = app(CourseAccess::class);
+        $viewer = auth('sanctum')->user();
+        foreach ($courses as $item) {
+            $item->can_edit = $access->canEdit($viewer, $item);
+        }
 
         // Ученику: уровень, над которым он работал последним, и его прогресс
         $user = auth('sanctum')->user();
@@ -85,9 +95,18 @@ class CourseService
         ->where('courses_lang.lang_id', '=', $language_id)
         ->select(
             'courses.course_id',
-            'courses_lang.course_name'
+            'courses.course_name_slug',
+            'courses.course_poster_file',
+            'courses.school_id',
+            'courses.target_lang',
+            'courses_lang.course_name',
+            'courses_lang.course_description'
         )
         ->first();
+
+        if ($course) {
+            $course->can_edit = app(CourseAccess::class)->canEdit(auth('sanctum')->user(), $course);
+        }
 
         if (!$course) {
             return response()->json(['error' => 'Course not found'], 404);
@@ -106,15 +125,13 @@ class CourseService
             'course_levels.level_slug',
             'course_levels.is_available_always',
             'course_levels_lang.level_name',
-            'courses.course_name_slug'
+            'course_levels_lang.level_description',
+            'courses.course_name_slug',
+            'courses.course_poster_file'
         )
         ->distinct()
         ->orderBy('course_levels.level_id', 'asc')
         ->get();
-
-        if (count($levels) == 0) {
-            return response()->json(['error' => 'Levels not found'], 404);
-        }
 
         return $levels;
     }
@@ -130,7 +147,9 @@ class CourseService
             'course_levels.level_slug',
             'course_levels.is_available_always',
             'course_levels_lang.level_name',
-            'courses.course_name_slug'
+            'course_levels_lang.level_description',
+            'courses.course_name_slug',
+            'courses.course_poster_file'
         )
         ->first();
 

@@ -1,0 +1,313 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Course;
+use App\Models\CourseLevel;
+use App\Models\Language;
+use App\Services\CourseAccess;
+use DB;
+use Image;
+use Str;
+use Validator;
+use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
+
+/**
+ * Создание и правка курсов и уровней.
+ *
+ * Курс платформы (school_id = NULL) создаёт суперадминистратор, курс школы —
+ * её владелец или методист. Менять курс и его уровни можно по правилу
+ * CourseAccess::canEdit (маршруты под course_access:edit)
+ */
+class CourseManageController extends Controller
+{
+    protected $access;
+
+    public function __construct(Request $request, CourseAccess $access)
+    {
+        $this->access = $access;
+        app()->setLocale($request->header('Accept-Language'));
+    }
+
+    /** Для формы курса: изучаемые языки и можно ли создавать курсы */
+    public function get_form_attributes(Request $request)
+    {
+        $lang = $request->header('Accept-Language') === 'kk' ? 'kk' : 'ru';
+        $languages = collect(config('course_languages'))
+            ->map(function ($names, $code) use ($lang) {
+                return ['code' => $code, 'name' => $names[$lang] ?? $code];
+            })
+            ->values();
+
+        return response()->json([
+            'languages' => $languages,
+            'can_create' => $this->canCreate(auth()->user()),
+        ], 200);
+    }
+
+    public function create_course(Request $request)
+    {
+        $user = auth()->user();
+        if (!$this->canCreate($user)) {
+            return response()->json(['message' => 'Forbidden'], 403);
+        }
+
+        $validator = Validator::make($request->all(), $this->courseRules());
+        if ($validator->fails()) {
+            return response()->json($validator->errors(), 422);
+        }
+
+        $course = DB::transaction(function () use ($request, $user) {
+            $course = new Course();
+            // Суперадмин создаёт курс платформы, остальные — курс своей школы
+            $course->school_id = $user->hasRole('super_admin') ? null : $user->school_id;
+            $course->course_name_slug = $this->uniqueCourseSlug($request->course_name_ru);
+            $course->target_lang = $request->target_lang;
+            $course->show_status_id = 1;
+            $course->save();
+
+            $this->saveCourseLang($course->course_id, $request);
+
+            if ($request->hasFile('poster')) {
+                $course->course_poster_file = $this->savePoster($request->file('poster'));
+                $course->save();
+            }
+
+            return $course;
+        });
+
+        return response()->json([
+            'course_id' => $course->course_id,
+            'course_name_slug' => $course->course_name_slug,
+        ], 200);
+    }
+
+    public function update_course(Request $request)
+    {
+        $course = Course::where('course_name_slug', $request->course_slug)->firstOrFail();
+
+        $validator = Validator::make($request->all(), $this->courseRules());
+        if ($validator->fails()) {
+            return response()->json($validator->errors(), 422);
+        }
+
+        DB::transaction(function () use ($request, $course) {
+            $course->target_lang = $request->target_lang;
+
+            if ($request->hasFile('poster')) {
+                $old = $course->course_poster_file;
+                $course->course_poster_file = $this->savePoster($request->file('poster'));
+                $this->deletePoster($old);
+            } elseif ($request->boolean('remove_poster')) {
+                $this->deletePoster($course->course_poster_file);
+                $course->course_poster_file = null;
+            }
+
+            $course->save();
+            $this->saveCourseLang($course->course_id, $request);
+        });
+
+        return response()->json(['course_name_slug' => $course->course_name_slug], 200);
+    }
+
+    /** Данные курса для формы правки: названия и описания на всех языках */
+    public function get_course_for_edit(Request $request)
+    {
+        $course = Course::where('course_name_slug', $request->course_slug)->firstOrFail();
+
+        $langs = DB::table('courses_lang')
+            ->join('languages', 'languages.lang_id', '=', 'courses_lang.lang_id')
+            ->where('courses_lang.course_id', $course->course_id)
+            ->get(['languages.lang_tag', 'courses_lang.course_name', 'courses_lang.course_description']);
+
+        $byLang = $langs->keyBy('lang_tag');
+
+        return response()->json([
+            'course_name_slug' => $course->course_name_slug,
+            'target_lang' => $course->target_lang,
+            'course_poster_file' => $course->course_poster_file,
+            'course_name_ru' => optional($byLang->get('ru'))->course_name,
+            'course_name_kk' => optional($byLang->get('kk'))->course_name,
+            'course_description_ru' => optional($byLang->get('ru'))->course_description,
+            'course_description_kk' => optional($byLang->get('kk'))->course_description,
+        ], 200);
+    }
+
+    public function add_level(Request $request)
+    {
+        $course = Course::where('course_name_slug', $request->course_slug)->firstOrFail();
+
+        $validator = Validator::make($request->all(), $this->levelRules());
+        if ($validator->fails()) {
+            return response()->json($validator->errors(), 422);
+        }
+
+        $level = DB::transaction(function () use ($request, $course) {
+            $level = new CourseLevel();
+            $level->course_id = $course->course_id;
+            $level->level_slug = $this->uniqueLevelSlug($course->course_id, $request->level_name_ru);
+            // Ученики школы получают уровень через группу; без группы — закрыт
+            $level->is_available_always = 0;
+            $level->save();
+
+            $this->saveLevelLang($level->level_id, $request);
+            return $level;
+        });
+
+        return response()->json(['level_slug' => $level->level_slug], 200);
+    }
+
+    public function update_level(Request $request)
+    {
+        $course = Course::where('course_name_slug', $request->course_slug)->firstOrFail();
+        $level = CourseLevel::where('course_id', $course->course_id)
+            ->where('level_slug', $request->level_slug)
+            ->firstOrFail();
+
+        $validator = Validator::make($request->all(), $this->levelRules());
+        if ($validator->fails()) {
+            return response()->json($validator->errors(), 422);
+        }
+
+        $this->saveLevelLang($level->level_id, $request);
+
+        return response()->json(['level_slug' => $level->level_slug], 200);
+    }
+
+    /** Данные уровня для формы правки */
+    public function get_level_for_edit(Request $request)
+    {
+        $course = Course::where('course_name_slug', $request->course_slug)->firstOrFail();
+        $level = CourseLevel::where('course_id', $course->course_id)
+            ->where('level_slug', $request->level_slug)
+            ->firstOrFail();
+
+        $byLang = DB::table('course_levels_lang')
+            ->join('languages', 'languages.lang_id', '=', 'course_levels_lang.lang_id')
+            ->where('course_levels_lang.level_id', $level->level_id)
+            ->get(['languages.lang_tag', 'course_levels_lang.level_name', 'course_levels_lang.level_description'])
+            ->keyBy('lang_tag');
+
+        return response()->json([
+            'level_slug' => $level->level_slug,
+            'level_name_ru' => optional($byLang->get('ru'))->level_name,
+            'level_name_kk' => optional($byLang->get('kk'))->level_name,
+            'level_description_ru' => optional($byLang->get('ru'))->level_description,
+            'level_description_kk' => optional($byLang->get('kk'))->level_description,
+        ], 200);
+    }
+
+    // ===== Вспомогательное =====
+
+    /** Создавать курсы: суперадмин (курс платформы), владелец и методист (курс школы) */
+    protected function canCreate($user): bool
+    {
+        return $user !== null && $user->hasRole(['super_admin', 'school_owner', 'methodist']);
+    }
+
+    protected function courseRules(): array
+    {
+        return [
+            'course_name_ru' => 'required|string|between:2,100',
+            'course_name_kk' => 'required|string|between:2,100',
+            'course_description_ru' => 'nullable|string|max:1000',
+            'course_description_kk' => 'nullable|string|max:1000',
+            'target_lang' => ['required', Rule::in(array_keys(config('course_languages')))],
+            'poster' => 'nullable|file|mimes:jpeg,jpg,png,webp|max:5120',
+        ];
+    }
+
+    protected function levelRules(): array
+    {
+        return [
+            'level_name_ru' => 'required|string|between:1,100',
+            'level_name_kk' => 'required|string|between:1,100',
+            'level_description_ru' => 'nullable|string|max:1000',
+            'level_description_kk' => 'nullable|string|max:1000',
+        ];
+    }
+
+    /** Названия и описания курса на каждом языке интерфейса (kk, ru) */
+    protected function saveCourseLang($courseId, Request $request): void
+    {
+        foreach (Language::all() as $language) {
+            $tag = $language->lang_tag === 'kk' ? 'kk' : 'ru';
+            DB::table('courses_lang')->updateOrInsert(
+                ['course_id' => $courseId, 'lang_id' => $language->lang_id],
+                [
+                    'course_name' => trim($request->input('course_name_' . $tag)),
+                    'course_description' => (string) $request->input('course_description_' . $tag, ''),
+                    'course_content' => '',
+                    'updated_at' => now(),
+                ]
+            );
+        }
+    }
+
+    protected function saveLevelLang($levelId, Request $request): void
+    {
+        foreach (Language::all() as $language) {
+            $tag = $language->lang_tag === 'kk' ? 'kk' : 'ru';
+            DB::table('course_levels_lang')->updateOrInsert(
+                ['level_id' => $levelId, 'lang_id' => $language->lang_id],
+                [
+                    'level_name' => trim($request->input('level_name_' . $tag)),
+                    'level_description' => (string) $request->input('level_description_' . $tag, ''),
+                    'updated_at' => now(),
+                ]
+            );
+        }
+    }
+
+    /**
+     * Slug курса уникален на всю платформу (адреса /dashboard/courses/{slug}).
+     * Из названия (транслитерация); занят — добавляем -2, -3…
+     */
+    protected function uniqueCourseSlug(string $name): string
+    {
+        $base = Str::slug(Str::ascii($name)) ?: 'course';
+        $base = substr($base, 0, 60);
+        $slug = $base;
+        $i = 2;
+        while (DB::table('courses')->where('course_name_slug', $slug)->exists()) {
+            $slug = $base . '-' . $i++;
+        }
+        return $slug;
+    }
+
+    /** Slug уровня уникален внутри курса */
+    protected function uniqueLevelSlug($courseId, string $name): string
+    {
+        $base = Str::slug(Str::ascii($name)) ?: 'level';
+        $base = substr($base, 0, 60);
+        $slug = $base;
+        $i = 2;
+        while (DB::table('course_levels')->where('course_id', $courseId)->where('level_slug', $slug)->exists()) {
+            $slug = $base . '-' . $i++;
+        }
+        return $slug;
+    }
+
+    /** Обложка 3:2 (1200×800 JPEG), отдаётся через media/get/{file} */
+    protected function savePoster($file): string
+    {
+        $name = 'course_' . Str::random(32) . '.jpg';
+        Image::make($file->getRealPath())
+            ->orientate()
+            ->fit(1200, 800)
+            ->encode('jpg', 85)
+            ->save(storage_path('app/public/' . $name));
+        return $name;
+    }
+
+    protected function deletePoster($name): void
+    {
+        if ($name && preg_match('/^course_[A-Za-z0-9]{32}\.jpg$/', $name)) {
+            $path = storage_path('app/public/' . $name);
+            if (is_file($path)) {
+                @unlink($path);
+            }
+        }
+    }
+}
