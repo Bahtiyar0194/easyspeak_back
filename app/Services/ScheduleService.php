@@ -112,6 +112,8 @@ class ScheduleService
         $conferences = Conference::leftJoin('groups', 'conferences.group_id', '=', 'groups.group_id')
         ->leftJoin('group_members', 'groups.group_id', '=', 'group_members.group_id')
         ->leftJoin('users as mentor', 'conferences.mentor_id', '=', 'mentor.user_id')
+        // Уроки удалённых (мягко) групп в расписании не показываем
+        ->where('groups.status_type_id', '!=', \App\Services\GroupStatus::removedId())
         ->leftJoin('course_levels', 'groups.level_id', '=', 'course_levels.level_id')
         ->leftJoin('course_levels_lang', 'course_levels.level_id', '=', 'course_levels_lang.level_id')
         ->leftJoin('courses', 'course_levels.course_id', '=', 'courses.course_id')

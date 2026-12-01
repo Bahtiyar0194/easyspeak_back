@@ -210,6 +210,10 @@ Route::group([
             Route::get('/get/{group_id}', [GroupController::class, 'get_group']);
             Route::post('/update/{group_id}', [GroupController::class, 'update'])->middleware('check_roles:4');
             Route::post('/save_payments', [GroupController::class, 'save_payments'])->middleware('check_roles:31');
+            // Архив и удаление (роли проверяет GroupArchiveController)
+            Route::post('/archive/{group_id}', [\App\Http\Controllers\GroupArchiveController::class, 'archive']);
+            Route::post('/restore/{group_id}', [\App\Http\Controllers\GroupArchiveController::class, 'restore']);
+            Route::post('/delete/{group_id}', [\App\Http\Controllers\GroupArchiveController::class, 'destroy']);
         });
     });
 

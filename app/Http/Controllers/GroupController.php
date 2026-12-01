@@ -122,6 +122,7 @@ class GroupController extends Controller
         ->leftJoin('types_of_status', 'groups.status_type_id', '=', 'types_of_status.status_type_id')
         ->leftJoin('types_of_status_lang', 'types_of_status.status_type_id', '=', 'types_of_status_lang.status_type_id')
         ->where('types_of_status_lang.lang_id', '=', $language->lang_id)
+        ->where('groups.status_type_id', '!=', \App\Services\GroupStatus::removedId())
         ->select(
             'groups.status_type_id',
             'types_of_status_lang.status_type_name'
@@ -174,7 +175,9 @@ class GroupController extends Controller
                 'operator.first_name as operator_first_name',
                 'operator.last_name as operator_last_name',
                 'operator.avatar as operator_avatar',
-                DB::raw('(SELECT COUNT(*) FROM group_members WHERE group_members.group_id = groups.group_id AND group_members.status_type_id = 1) as members_count'),
+                // Участники архивной группы тоже считаются (у них статус «В архиве»)
+                DB::raw('(SELECT COUNT(*) FROM group_members WHERE group_members.group_id = groups.group_id AND group_members.status_type_id IN (' . implode(',', \App\Services\GroupStatus::memberStatuses()) . ')) as members_count'),
+                DB::raw('(groups.status_type_id = ' . \App\Services\GroupStatus::archivedId() . ') as is_archived'),
                 'types_of_status.color as status_color',
                 'types_of_status_lang.status_type_name'
             )
@@ -229,6 +232,10 @@ class GroupController extends Controller
             $groups->whereIn('groups.status_type_id', $statuses_id);
         }
 
+        // Удалённые (мягко) группы не показываются никогда. Активные и архивные —
+        // одним списком; отделить их можно фильтром по статусу
+        $groups->where('groups.status_type_id', '!=', \App\Services\GroupStatus::removedId());
+
         if ($created_at_from && $created_at_to) {
             $groups->whereBetween('groups.created_at', [$created_at_from . ' 00:00:00', $created_at_to . ' 23:59:00']);
         }
@@ -262,13 +269,21 @@ class GroupController extends Controller
                 'groups.all_lessons_is_conference',
                 'groups.is_legal',
                 'groups.mentor_id',
-                'groups.operator_id'
+                'groups.operator_id',
+                // Группа в архиве — в карточке «Вернуть» / «Удалить» вместо правки
+                DB::raw('(groups.status_type_id = ' . \App\Services\GroupStatus::archivedId() . ') as is_archived')
             )
             ->where('groups.group_id', '=', $request->group_id)
+            ->where('groups.status_type_id', '!=', \App\Services\GroupStatus::removedId())
             ->first();
 
+        if (!$group) {
+            return response()->json(['message' => 'Not found'], 404);
+        }
+
+        // Участники архивной группы — со статусом «В архиве», их тоже показываем
         $members = GroupMember::where('group_id', '=', $request->group_id)
-            ->where('group_members.status_type_id', '=', 1)
+            ->whereIn('group_members.status_type_id', \App\Services\GroupStatus::memberStatuses())
             ->leftJoin('users as member', 'group_members.member_id', '=', 'member.user_id')
             ->select(
                 'member.user_id',
@@ -588,6 +603,15 @@ class GroupController extends Controller
     {
         $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
         $rules = [];
+
+        // Архивную группу не меняют: сначала «Вернуть из архива»; удалённой — нет
+        $currentStatus = (int) Group::where('group_id', $request->group_id)->value('status_type_id');
+        if ($currentStatus === \App\Services\GroupStatus::removedId()) {
+            return response()->json(['message' => 'Not found'], 404);
+        }
+        if ($currentStatus === \App\Services\GroupStatus::archivedId()) {
+            return response()->json(['message' => trans('auth.group_is_archived')], 409);
+        }
 
         if ($request->step == 1) {
             $rules = [
