@@ -144,6 +144,11 @@ class AuthController extends Controller
             $new_user_role->user_id = $new_user->user_id;
             $new_user_role->role_type_id = 4;
             $new_user_role->save();
+
+            $new_user_role = new UserRole();
+            $new_user_role->user_id = $new_user->user_id;
+            $new_user_role->role_type_id = 7;
+            $new_user_role->save();
         }
 
         $new_user_role = new UserRole();
