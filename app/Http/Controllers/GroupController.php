@@ -251,11 +251,34 @@ class GroupController extends Controller
         return response()->json($groups->paginate($per_page)->onEachSide(1), 200);
     }
 
+    /**
+     * Группа принадлежит школе пользователя (школа группы — школа её учителя).
+     * Суперадмин видит группы любой школы
+     */
+    protected function groupInUserSchool($groupId): bool
+    {
+        $user = auth()->user();
+        $schoolId = DB::table('groups')
+            ->join('users as mentor', 'mentor.user_id', '=', 'groups.mentor_id')
+            ->where('groups.group_id', $groupId)
+            ->value('mentor.school_id');
+
+        if ($schoolId === null) {
+            return false;
+        }
+
+        return $user->hasRole('super_admin') || (int) $schoolId === (int) $user->school_id;
+    }
+
     public function get_group(Request $request)
     {
         $auth_user = auth()->user();
 
         $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+
+        if (!$this->groupInUserSchool($request->group_id)) {
+            return response()->json(['message' => 'Not found'], 404);
+        }
 
         $group = Group::select(
                 'groups.group_id',
@@ -603,6 +626,10 @@ class GroupController extends Controller
     {
         $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
         $rules = [];
+
+        if (!$this->groupInUserSchool($request->group_id)) {
+            return response()->json(['message' => 'Not found'], 404);
+        }
 
         // Архивную группу не меняют: сначала «Вернуть из архива»; удалённой — нет
         $currentStatus = (int) Group::where('group_id', $request->group_id)->value('status_type_id');
@@ -973,6 +1000,36 @@ class GroupController extends Controller
         }
 
         $payments = json_decode($request->payments);
+
+        if (!is_array($payments)) {
+            return response()->json(['message' => 'Invalid payments'], 422);
+        }
+
+        // Оплаты — только для учеников своей школы и уроков курсов, которые
+        // школа видит. Если хоть одна запись чужая — ничего не сохраняем
+        $auth_user = auth()->user();
+        if (!$auth_user->hasRole('super_admin')) {
+            $access = app(\App\Services\CourseAccess::class);
+            $learnerIds = collect($payments)->pluck('user_id')->unique();
+            $lessonIds = collect($payments)->pluck('lesson_id')->unique();
+
+            $ownLearners = User::whereIn('user_id', $learnerIds)
+                ->where('school_id', $auth_user->school_id)
+                ->count();
+
+            $lessonCourses = DB::table('lessons')
+                ->join('course_sections', 'course_sections.section_id', '=', 'lessons.section_id')
+                ->join('course_levels', 'course_levels.level_id', '=', 'course_sections.level_id')
+                ->whereIn('lessons.lesson_id', $lessonIds)
+                ->pluck('course_levels.course_id', 'lessons.lesson_id');
+
+            $lessonsOk = $lessonCourses->count() === $lessonIds->count()
+                && $lessonCourses->unique()->every(fn ($courseId) => $access->canView($auth_user, $access->findCourse($courseId)));
+
+            if ($ownLearners !== $learnerIds->count() || !$lessonsOk) {
+                return response()->json(['message' => 'Forbidden'], 403);
+            }
+        }
 
         foreach ($payments as $key => $payment) {
 
