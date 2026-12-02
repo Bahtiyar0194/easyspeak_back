@@ -444,14 +444,11 @@ class TelegramWebhookController extends Controller
 
     public function show_telegram_auth_hub(Request $request){
         $schoolId  = $request->query('school_id');
-        $returnUrl = $request->query('return_url');
+        $returnUrl = \App\Services\ReturnUrl::safe($request->query('return_url'));
         $langTag   = $request->query('lang_tag');
         $botId     = explode(':', config('services.telegram.token'))[0];
 
-        if (!$schoolId) {
-            return response('Не указан school_id', 400);
-        }
-
+        // Без school_id — вход с главной страницы, школу найдём по Telegram ID
         // Устанавливаем язык приложения на основе lang_tag
         app()->setLocale($langTag);
 

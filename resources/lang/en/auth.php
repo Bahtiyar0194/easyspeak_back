@@ -24,4 +24,9 @@ return [
     'throttle' => 'Too many login attempts. Please try again in :seconds seconds.',
     'task_type_not_for_language' => 'This task type does not suit the language of the course.',
     'group_is_archived' => 'The group is archived. Restore it from the archive to edit it.',
+    'domain_format' => 'Latin letters and digits only, starting with a letter.',
+    'domain_taken' => 'This address is already taken.',
+    'pick_expired' => 'The school selection has expired. Please sign in again.',
+    'wrong_password' => 'Wrong password.',
+    'email_not_found' => 'No user with this E-Mail address was found.',
 ];

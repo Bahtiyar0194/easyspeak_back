@@ -30,6 +30,12 @@ class PaymentController extends Controller
         $this->paymentService = $paymentService;
     }
 
+    /** Школа пользователя — репетитор */
+    private function schoolIsTutor($user): bool
+    {
+        return $user && (bool) School::where('school_id', $user->school_id)->value('is_tutor');
+    }
+
     public function get_attributes(Request $request)
     {
         $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
@@ -39,10 +45,18 @@ class PaymentController extends Controller
             'types_of_subscription_plans.subscription_plan_id',
             'types_of_subscription_plans.users_count',
             'types_of_subscription_plans.price',
+            'types_of_subscription_plans.for_tutor',
             'types_of_subscription_plans_lang.subscription_plan_name'
         )
-        ->where('types_of_subscription_plans_lang.lang_id', '=', $language->lang_id)
-        ->get();
+        ->where('types_of_subscription_plans_lang.lang_id', '=', $language->lang_id);
+
+        // Школе — тарифы школ, репетитору — свои. Суперадмину (список счетов) — все
+        $user = auth('sanctum')->user();
+        if (!$user || !$user->hasRole('super_admin')) {
+            $plans->where('types_of_subscription_plans.for_tutor', $this->schoolIsTutor($user) ? 1 : 0);
+        }
+
+        $plans = $plans->orderBy('types_of_subscription_plans.subscription_plan_id')->get();
 
         $methods = PaymentMethod::leftJoin('payment_methods_lang', 'payment_methods_lang.payment_method_id', '=', 'payment_methods.payment_method_id')
         ->select(
@@ -286,6 +300,8 @@ class PaymentController extends Controller
             )
             ->where('types_of_subscription_plans.subscription_plan_id', '=', $request->subscription_plan_id)
             ->where('types_of_subscription_plans_lang.lang_id', '=', $language->lang_id)
+            // Тариф своего типа: школа не оплачивает тариф репетитора и наоборот
+            ->where('types_of_subscription_plans.for_tutor', (int) ($school->is_tutor ?? 0))
             ->first();
 
             if (!$selectedPlan) {

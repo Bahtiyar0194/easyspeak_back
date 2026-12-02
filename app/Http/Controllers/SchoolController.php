@@ -151,6 +151,47 @@ class SchoolController extends Controller{
         return response()->json($set_school, 200);
     }
 
+    /**
+     * Сменить доменное имя (адрес domain.easyspeak.kz) — только владелец.
+     * Старый адрес перестаёт работать сразу: ученики входят по новому
+     */
+    public function update_domain(Request $request)
+    {
+        $user = auth()->user();
+        if (!$user->hasRole('school_owner')) {
+            return response()->json(['message' => 'Forbidden'], 403);
+        }
+
+        $school = School::find($user->school_id);
+        if (!$school) {
+            return response()->json(['message' => 'Not found'], 404);
+        }
+
+        $request->merge(['school_domain' => strtolower(trim((string) $request->school_domain))]);
+
+        $validator = Validator::make($request->all(), [
+            'school_domain' => [
+                'required', 'string', 'between:2,' . \App\Services\SchoolDomain::MAX_LENGTH,
+                'regex:/^[a-z][a-z0-9]*$/',
+                'not_in:' . implode(',', \App\Services\SchoolDomain::RESERVED),
+                \Illuminate\Validation\Rule::unique('schools', 'school_domain')->ignore($school->school_id, 'school_id'),
+            ],
+        ], [
+            'school_domain.regex' => trans('auth.domain_format'),
+            'school_domain.not_in' => trans('auth.domain_taken'),
+            'school_domain.unique' => trans('auth.domain_taken'),
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json($validator->errors(), 422);
+        }
+
+        $school->school_domain = $request->school_domain;
+        $school->save();
+
+        return response()->json(['school_domain' => $school->school_domain], 200);
+    }
+
     public function update(Request $request){
         $validator = Validator::make($request->all(), [
             'school_name' => 'required|string',

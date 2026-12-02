@@ -71,12 +71,16 @@ Route::group([
         });
 
         Route::post('/one_time_code', [AuthController::class, 'one_time_code']);
+        Route::post('/pick_school/list', [AuthController::class, 'pick_school_list']);
+        Route::post('/pick_school', [AuthController::class, 'pick_school']);
 
         // Картинка аватара — без авторизации, её запрашивает <img>
         Route::get('/get_avatar/{file_name}', [AuthController::class, 'get_avatar']);
 
         Route::group(['middleware' => ['auth:sanctum']], function () {
             Route::get('/me', [AuthController::class, 'me']);
+            Route::get('/my_schools', [AuthController::class, 'my_schools']);
+            Route::post('/switch_school', [AuthController::class, 'switch_school']);
             Route::post('/change_mode/{role_type_id}', [AuthController::class, 'change_mode']);
             Route::post('/change_language/{lang_tag}', [AuthController::class, 'change_language']);
             //Route::post('/change_theme/{theme_slug}', [AuthController::class, 'change_theme']);
@@ -139,6 +143,7 @@ Route::group([
             Route::get('/get_attributes', [SchoolController::class, 'get_school_attributes']);
             Route::post('/set_attributes', [SchoolController::class, 'set_school_attributes']);
             Route::post('/update', [SchoolController::class, 'update']);
+            Route::post('/update_domain', [SchoolController::class, 'update_domain']);
             Route::post('/upload_logo', [SchoolController::class, 'upload_logo']);
             Route::post('/delete_logo/{logo_variable}', [SchoolController::class, 'delete_logo']);
             Route::post('/upload_favicon', [SchoolController::class, 'upload_favicon']);
@@ -215,6 +220,15 @@ Route::group([
             Route::post('/restore/{group_id}', [\App\Http\Controllers\GroupArchiveController::class, 'restore']);
             Route::post('/delete/{group_id}', [\App\Http\Controllers\GroupArchiveController::class, 'destroy']);
         });
+    });
+
+    // Страница «Помощь»: пройденные пошаговые инструкции
+    Route::group([
+        'prefix' => 'onboarding',
+        'middleware' => ['auth:sanctum'],
+    ], function ($router) {
+        Route::get('/get', [\App\Http\Controllers\OnboardingController::class, 'get']);
+        Route::post('/mark', [\App\Http\Controllers\OnboardingController::class, 'mark']);
     });
 
     Route::group([

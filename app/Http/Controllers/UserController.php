@@ -106,6 +106,10 @@ class UserController extends Controller
         if ($actor->hasRole('super_admin')) {
             return null;
         }
+        // Репетитор работает один: приглашает и меняет только учеников
+        if (\App\Models\School::where('school_id', $actor->school_id)->value('is_tutor')) {
+            return ['learner'];
+        }
         if ($actor->hasRole('school_owner')) {
             return ['school_admin', 'methodist', 'mentor', 'learner'];
         }
