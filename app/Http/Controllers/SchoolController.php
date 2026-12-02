@@ -102,16 +102,31 @@ class SchoolController extends Controller{
         return response()->json($schools, 200);
     }
 
+    // Оформление школы (цвет, шрифты, тема, логотипы) меняет только владелец
+    private function denyUnlessOwner()
+    {
+        if (!auth()->user()->hasRole('school_owner')) {
+            return response()->json(['message' => 'Forbidden'], 403);
+        }
+        return null;
+    }
+
     public function set_school_attributes(Request $request){
+        if ($deny = $this->denyUnlessOwner()) {
+            return $deny;
+        }
+
+        $visible = fn ($table, $column) => \Illuminate\Validation\Rule::exists($table, $column)->where('show_status_id', 1);
+
         $validator = Validator::make($request->all(), [
-            'theme_id' => 'required|numeric',
-            'color_id' => 'required|numeric',
-            'title_font_id' => 'required|numeric',
-            'body_font_id' => 'required|numeric'
+            'theme_id' => ['required', 'integer', $visible('themes', 'theme_id')],
+            'color_id' => ['required', 'integer', $visible('colors', 'color_id')],
+            'title_font_id' => ['required', 'integer', $visible('fonts', 'font_id')],
+            'body_font_id' => ['required', 'integer', $visible('fonts', 'font_id')],
         ]);
 
         if($validator->fails()){
-            return $this->json('error', 'Set attributes error', 422, $validator->errors());
+            return response()->json($validator->errors(), 422);
         }
 
         $set_school = School::leftJoin('types_of_subscription_plans', 'types_of_subscription_plans.subscription_plan_id', '=', 'schools.subscription_plan_id')
@@ -193,6 +208,11 @@ class SchoolController extends Controller{
     }
 
     public function update(Request $request){
+        // Данные школы меняет только владелец (раньше — любой вошедший пользователь)
+        if ($deny = $this->denyUnlessOwner()) {
+            return $deny;
+        }
+
         $validator = Validator::make($request->all(), [
             'school_name' => 'required|string',
             'about' => 'nullable',
@@ -208,7 +228,7 @@ class SchoolController extends Controller{
         ]);
 
         if($validator->fails()){
-            return $this->json('error', 'Update school error', 422, $validator->errors());
+            return response()->json($validator->errors(), 422);
         }
 
         $school = School::find(auth()->user()->school_id);
@@ -237,18 +257,20 @@ class SchoolController extends Controller{
     }
 
     public function get_logo(Request $request){
+        $path = null;
+
         if($request->logo_variable == 'light_logo'){
             $school = School::where('light_theme_logo', '=', $request->logo_file)
             ->first();
-            $path = storage_path('/app/schools/'.$school->school_id.'/logos/'.$school->light_theme_logo);
+            $path = $school ? storage_path('/app/schools/'.$school->school_id.'/logos/'.$school->light_theme_logo) : null;
         }
         elseif($request->logo_variable == 'dark_logo'){
             $school = School::where('dark_theme_logo', '=', $request->logo_file)
             ->first();
-            $path = storage_path('/app/schools/'.$school->school_id.'/logos/'.$school->dark_theme_logo);
+            $path = $school ? storage_path('/app/schools/'.$school->school_id.'/logos/'.$school->dark_theme_logo) : null;
         }
 
-        if (!File::exists($path)) {
+        if (!$path || !File::exists($path)) {
             return response()->json('Logo not found', 404);
         }
 
@@ -262,13 +284,18 @@ class SchoolController extends Controller{
     }
 
     public function upload_logo(Request $request){
+        if ($deny = $this->denyUnlessOwner()) {
+            return $deny;
+        }
+
         $material_type_id = 3;
         $max_image_file_size = UploadConfiguration::where('material_type_id', '=', $material_type_id)
         ->first()->max_file_size_mb;
 
         $validator = Validator::make($request->all(), [
-            'logo_variable' => 'required|string',
-            'logo_file' => 'required|file|mimes:jpg,jpeg,png,gif,svg,webp|max_mb:'.$max_image_file_size
+            'logo_variable' => 'required|in:light_logo,dark_logo',
+            // Без SVG: в нём может быть скрипт, который выполнится при открытии файла
+            'logo_file' => 'required|file|mimes:jpg,jpeg,png,webp|max_mb:'.$max_image_file_size
         ]);
 
         if($validator->fails()){
@@ -309,6 +336,10 @@ class SchoolController extends Controller{
     }
 
     public function delete_logo(Request $request){
+        if ($deny = $this->denyUnlessOwner()) {
+            return $deny;
+        }
+
         $school = School::find(auth()->user()->school_id);
 
         if($request->logo_variable == 'light_logo'){
@@ -351,12 +382,16 @@ class SchoolController extends Controller{
 
 
     public function upload_favicon(Request $request){
+        if ($deny = $this->denyUnlessOwner()) {
+            return $deny;
+        }
+
         $material_type_id = 3;
         $max_image_file_size = UploadConfiguration::where('material_type_id', '=', $material_type_id)
         ->first()->max_file_size_mb;
 
         $validator = Validator::make($request->all(), [
-            'favicon_file' => 'required|file|mimes:jpg,jpeg,png,gif,svg,webp|max_mb:'.$max_image_file_size.'|dimensions:width=512,height=512'
+            'favicon_file' => 'required|file|mimes:jpg,jpeg,png,webp|max_mb:'.$max_image_file_size.'|dimensions:width=512,height=512'
         ]);
 
         if($validator->fails()){
@@ -390,6 +425,10 @@ class SchoolController extends Controller{
     }
 
     public function delete_favicon(Request $request){
+        if ($deny = $this->denyUnlessOwner()) {
+            return $deny;
+        }
+
         $school = School::find(auth()->user()->school_id);
 
         if(isset($school->favicon)){
