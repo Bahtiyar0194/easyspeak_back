@@ -12,7 +12,7 @@ use Illuminate\Http\Request;
 class OnboardingController extends Controller
 {
     /** Известные инструкции — чужие ключи не сохраняем */
-    const TOURS = ['create_course'];
+    const TOURS = ['create_course', 'invite_user', 'create_group'];
 
     public function get()
     {
