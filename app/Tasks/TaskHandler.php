@@ -216,6 +216,23 @@ abstract class TaskHandler
         return Language::where('lang_tag', '=', $request->header('Accept-Language'))->firstOrFail();
     }
 
+    /**
+     * Язык перевода слов и фраз задания — язык сайта. Если он совпадает с
+     * изучаемым языком курса (курс казахского в казахском интерфейсе), перевод
+     * был бы тем же словом — тогда берётся другой язык интерфейса
+     */
+    protected function translationLanguage(Request $request): Language
+    {
+        $language = $this->language($request);
+        $courseLang = app(\App\Services\CourseLanguage::class)->forTask($request->task_id)['code'];
+
+        if ($language->lang_tag !== $courseLang) {
+            return $language;
+        }
+
+        return Language::where('lang_tag', '!=', $courseLang)->orderBy('lang_id')->first() ?? $language;
+    }
+
     /** Общие правила шага с опциями задания (имя, slug, платформа, попытки) */
     protected function baseOptionsRules(): array
     {

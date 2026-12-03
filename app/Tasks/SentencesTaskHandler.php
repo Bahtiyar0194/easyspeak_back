@@ -69,7 +69,7 @@ abstract class SentencesTaskHandler extends TaskHandler
 
     public function show(Request $request): array
     {
-        $language = $this->language($request);
+        $language = $this->translationLanguage($request);
         $task = $this->taskService->findTask($request->task_id);
         $options = $this->findOptions($task);
 
@@ -79,6 +79,7 @@ abstract class SentencesTaskHandler extends TaskHandler
         return [
             'task' => $task,
             'options' => $options,
+            'translation_lang' => $language->lang_tag,
             'sentences' => $sentences,
             'materials' => $this->taskService->getTaskMaterials($task->task_id),
         ];

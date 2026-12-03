@@ -197,7 +197,7 @@ class AnswerTheQuestionsTaskHandler extends TaskHandler
 
     public function show(Request $request): array
     {
-        $language = $this->language($request);
+        $language = $this->translationLanguage($request);
         $auth_user = auth()->user();
         $task = $this->taskService->findTask($request->task_id);
         $options = $this->findOptions($task);
@@ -223,6 +223,7 @@ class AnswerTheQuestionsTaskHandler extends TaskHandler
         return [
             'task' => $task,
             'options' => $options,
+            'translation_lang' => $language->lang_tag,
             'questions' => $this->taskService->getTaskQuestions($task->task_id, $language, $options),
             'materials' => $this->taskService->getTaskMaterials($task->task_id),
         ];
