@@ -52,6 +52,18 @@ class CourseAccessMiddleware
 
         $courseIds = $this->access->resolveCourseIds($params);
 
+        // У маршрута нет параметров курса — курс берётся из формы (добавление
+        // слова, фразы). Не выбран — это ошибка заполнения: 422 с текстом под
+        // полем, а не страница ошибки. Поле «Выберите курс» отключено и в запрос
+        // не попадает, поэтому смотрим на пустоту, а не на наличие поля
+        $routeParams = $request->route() ? $request->route()->parameters() : [];
+        if (empty($courseIds) && empty($routeParams) && !$request->filled('course_id')) {
+            return response()->json(
+                \Validator::make($request->only('course_id'), ['course_id' => 'required'])->errors(),
+                422
+            );
+        }
+
         // Маршрут без параметров курса под этой проверкой — ошибка настройки:
         // закрыто, пока не исправят, а не открыто
         if (empty($courseIds)) {
