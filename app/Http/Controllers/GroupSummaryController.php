@@ -22,7 +22,11 @@ use App\Services\SchoolService;
  *  - прогресс по программе — как в окне «Успеваемость» ученика: среднее по
  *    урокам раздела, затем по разделам уровня (за всё время, без периода);
  *  - последняя активность — вход на урок группы или сдача любого задания;
- *  - оплачено вперёд — оплаченные будущие уроки группы (только администрации)
+ *  - оплачено вперёд — оплаченные будущие уроки группы (только администрации).
+ *
+ * Журнал (тот же ответ): lessons — проведённые уроки от старых к новым,
+ * у ученика cells[conference_id] — был ли на уроке и задания этого урока.
+ * Урок до вступления в группу — клетки нет (на фронтенде «—»)
  */
 class GroupSummaryController extends Controller
 {
@@ -77,6 +81,10 @@ class GroupSummaryController extends Controller
             ->when($to, fn ($q) => $q->where('start_time', '<=', $to))
             ->orderByDesc('start_time')
             ->get(['conference_id', 'lesson_id', 'start_time']);
+
+        $lessonNames = DB::table('lessons')
+            ->whereIn('lesson_id', $held->pluck('lesson_id')->unique())
+            ->pluck('lesson_name', 'lesson_id');
 
         $attendance = DB::table('conference_members')
             ->whereIn('conference_id', $held->pluck('conference_id'))
@@ -161,6 +169,21 @@ class GroupSummaryController extends Controller
                 ->unique();
             $done = ($completed[$member->user_id] ?? collect())->only($taskIds->all());
 
+            // Клетки журнала: урок за уроком
+            $mineCompleted = $completed[$member->user_id] ?? collect();
+            $cells = [];
+            foreach ($mine as $conference) {
+                $lessonTasks = $tasksByLesson[$conference->lesson_id] ?? [];
+                $lessonDone = $mineCompleted->only($lessonTasks);
+                $cells[$conference->conference_id] = [
+                    'attended' => isset($visits[$conference->conference_id]),
+                    'tasks_total' => count($lessonTasks),
+                    'tasks_done' => $lessonDone->count(),
+                    'tasks_pending' => $lessonDone->where('is_completed', 0)->count(),
+                    'avg_result' => $lessonDone->count() ? round($lessonDone->avg('progress')) : null,
+                ];
+            }
+
             $last = collect([$lastTask[$member->user_id] ?? null, $lastVisit[$member->user_id] ?? null])
                 ->filter()
                 ->max();
@@ -181,12 +204,19 @@ class GroupSummaryController extends Controller
                 'program_percent' => round($programPercent[$member->user_id] ?? 0),
                 'last_activity' => $last,
                 'paid_ahead' => $isAdmin ? (int) ($paidAhead[$member->user_id] ?? 0) : null,
+                'cells' => (object) $cells,
             ];
         })->values();
 
         return response()->json([
             'held' => $held->count(),
             'show_payments' => $isAdmin,
+            'lessons' => $held->reverse()->values()->map(fn ($c) => [
+                'conference_id' => $c->conference_id,
+                'lesson_id' => $c->lesson_id,
+                'lesson_name' => $lessonNames[$c->lesson_id] ?? '',
+                'start_time' => $c->start_time,
+            ]),
             'learners' => $learners,
         ], 200);
     }
