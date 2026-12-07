@@ -326,6 +326,12 @@ class CourseService
                         $available_status->is_available = false;
                     }
                 }
+                // Группа ученика начала программу с более позднего урока:
+                // уроки до него открыты как пройденные
+                elseif($this->lessonBeforeGroupStart($lesson, $section_sort_num, $auth_user->user_id)){
+                    $available_status->is_available = true;
+                    $available_status->before_group_start = true;
+                }
                 else{
                     $conferenceLesson = Lesson::leftJoin('types_of_lessons', 'lessons.lesson_type_id', '=', 'types_of_lessons.lesson_type_id')
                     ->where('lessons.section_id', '=', $lesson->section_id)
@@ -443,6 +449,53 @@ class CourseService
             ->orderBy('course_sections.sort_num', 'asc')
             ->orderBy('lessons.sort_num', 'asc')
             ->get();
+    }
+
+    /**
+     * id уроков уровня по порядку, начиная со стартового урока группы.
+     * Без стартового урока (или если его нет в уровне) — все уроки уровня
+     */
+    public function levelLessonIdsFrom($level_id, $start_lesson_id = null): array
+    {
+        $ids = $this->levelLessonSequence($level_id)
+            ->pluck('lesson_id')
+            ->map(fn ($id) => (int) $id)
+            ->values()
+            ->all();
+
+        if (!$start_lesson_id) {
+            return $ids;
+        }
+
+        $index = array_search((int) $start_lesson_id, $ids, true);
+
+        return $index === false ? $ids : array_slice($ids, $index);
+    }
+
+    /**
+     * Урок идёт раньше стартового урока одной из активных групп ученика на этом
+     * уровне: в расписание группы он не попал, ученику открыт как пройденный
+     */
+    protected function lessonBeforeGroupStart($lesson, $section_sort_num, $user_id): bool
+    {
+        $levelId = CourseSection::where('section_id', $lesson->section_id)->value('level_id');
+
+        return DB::table('group_members')
+            ->join('groups', 'groups.group_id', '=', 'group_members.group_id')
+            ->join('lessons as start_lesson', 'start_lesson.lesson_id', '=', 'groups.start_lesson_id')
+            ->join('course_sections as start_section', 'start_section.section_id', '=', 'start_lesson.section_id')
+            ->where('group_members.member_id', $user_id)
+            ->where('group_members.status_type_id', 1)
+            ->where('groups.level_id', $levelId)
+            ->where('start_section.level_id', $levelId)
+            ->where(function ($q) use ($section_sort_num, $lesson) {
+                $q->where('start_section.sort_num', '>', (int) $section_sort_num)
+                    ->orWhere(function ($q) use ($section_sort_num, $lesson) {
+                        $q->where('start_section.sort_num', '=', (int) $section_sort_num)
+                            ->where('start_lesson.sort_num', '>', (int) $lesson->sort_num);
+                    });
+            })
+            ->exists();
     }
 
     /** Краткие сведения об уроке для ссылки: доступен ли и когда откроется */

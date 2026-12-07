@@ -285,6 +285,7 @@ class GroupController extends Controller
                 'groups.group_name',
                 'groups.group_description',
                 'groups.level_id',
+                'groups.start_lesson_id',
                 'groups.created_at',
                 'groups.started_at',
                 'groups.current_price',
@@ -382,6 +383,15 @@ class GroupController extends Controller
         // Присваиваем результат
         $group->days = $resultDays;
 
+        // С какого урока начинается программа группы; менять можно, пока
+        // не прошёл ни один урок
+        $group->start_lesson = $group->start_lesson_id
+            ? Lesson::join('course_sections', 'lessons.section_id', '=', 'course_sections.section_id')
+                ->where('lessons.lesson_id', $group->start_lesson_id)
+                ->first(['lessons.lesson_id', 'lessons.lesson_name', 'course_sections.section_name'])
+            : null;
+        $group->start_lesson_locked = $this->startLessonLocked($group->group_id);
+
         // Ссылка-приглашение — только персоналу: администрации и учителю этой группы
         $invites = app(\App\Services\GroupInvite::class);
         $inviteGroup = $invites->findGroup($group->group_id);
@@ -428,6 +438,7 @@ class GroupController extends Controller
         elseif ($request->step == 2) {
             $rules = [
                 'start_date' => 'required|date|after_or_equal:today',
+                'start_lesson_id' => $this->startLessonRule($request->level_id),
                 'step' => 'required|numeric',
             ];
 
@@ -570,9 +581,10 @@ class GroupController extends Controller
                 $new_group->current_price = $request->lesson_price;
                 $new_group->first_lesson_free = isset($request->first_lesson_free) ? 1 : 0;
                 $new_group->all_lessons_is_conference = isset($request->all_lessons_is_conference) ? 1 : 0;
+                $new_group->start_lesson_id = $this->startLessonId($request->start_lesson_id, $level->level_id);
                 $new_group->save();
 
-                $this->conferenceService->createConferences($new_group->group_id, $new_group->level_id, $new_group->started_at, $request->selected_days, $new_group->all_lessons_is_conference);
+                $this->conferenceService->createConferences($new_group->group_id, $new_group->level_id, $new_group->started_at, $request->selected_days, $new_group->all_lessons_is_conference, $new_group->start_lesson_id);
 
                 foreach ($group_members as $member) {
                     $new_member = new GroupMember();
@@ -680,6 +692,11 @@ class GroupController extends Controller
                 'start_date' => 'required|date',
                 'step' => 'required|numeric',
             ];
+
+            // Стартовый урок меняется, пока у группы не прошёл ни один урок
+            if (!$this->startLessonLocked($request->group_id)) {
+                $rules['start_lesson_id'] = $this->startLessonRule($request->level_id);
+            }
 
             $selected_days = json_decode($request->selected_days);
 
@@ -809,6 +826,15 @@ class GroupController extends Controller
             $edit_group = Group::find($request->group_id);
             // Для уведомления «вас назначили учителем группы»
             $previousMentorId = $edit_group->mentor_id;
+
+            // Стартовый урок: пока не прошёл ни один урок — как выбрали (если поле
+            // пришло); иначе прежний. Сменили уровень — прежний урок к нему не
+            // относится, сбрасываем
+            if (!$this->startLessonLocked($edit_group->group_id) && $request->has('start_lesson_id')) {
+                $edit_group->start_lesson_id = $this->startLessonId($request->start_lesson_id, $request->level_id);
+            } elseif ((int) $edit_group->level_id !== (int) $request->level_id) {
+                $edit_group->start_lesson_id = null;
+            }
             $edit_group->operator_id = auth()->user()->user_id;
             $edit_group->mentor_id = $request->mentor_id;
             $edit_group->is_legal = $request->is_legal;
@@ -828,7 +854,8 @@ class GroupController extends Controller
                 $edit_group->started_at, 
                 $request->selected_days, 
                 $edit_group->all_lessons_is_conference,
-                $request->schedule_option
+                $request->schedule_option,
+                $edit_group->start_lesson_id
             );
 
             // Извлекаем user_id из переданных данных
@@ -1064,6 +1091,78 @@ class GroupController extends Controller
         }
 
         return response()->json('success', 200);
+    }
+
+    // ===== Стартовый урок группы (groups.start_lesson_id) =====
+
+    /** Урок уровня в мастере группы: для выбора «Начать с урока», по порядку */
+    public function level_lessons(Request $request)
+    {
+        $access = app(\App\Services\CourseAccess::class);
+        $course = $access->findCourse($access->courseIdByLevel($request->level_id));
+        if (!$course || !$access->canView(auth()->user(), $course)) {
+            return response()->json(['message' => 'Not found'], 404);
+        }
+
+        $lessons = Lesson::join('course_sections', 'lessons.section_id', '=', 'course_sections.section_id')
+            ->leftJoin('types_of_lessons', 'lessons.lesson_type_id', '=', 'types_of_lessons.lesson_type_id')
+            ->where('course_sections.level_id', $request->level_id)
+            ->orderBy('course_sections.sort_num', 'asc')
+            ->orderBy('lessons.sort_num', 'asc')
+            ->get([
+                'lessons.lesson_id',
+                'lessons.lesson_name',
+                'course_sections.section_id',
+                'course_sections.section_name',
+                'types_of_lessons.lesson_type_slug',
+            ])
+            ->map(fn ($l) => [
+                'lesson_id' => $l->lesson_id,
+                'lesson_name' => $l->lesson_name,
+                'section_id' => $l->section_id,
+                'section_name' => $l->section_name,
+                // Урок с учителем: попадает в расписание и без «все уроки — конференции»
+                'is_conference' => in_array($l->lesson_type_slug, ['conference', 'file_test'], true),
+            ]);
+
+        return response()->json($lessons, 200);
+    }
+
+    /** Правило проверки: пусто (с первого урока) или урок этого уровня */
+    protected function startLessonRule($levelId): array
+    {
+        return ['nullable', 'numeric', function ($attribute, $value, $fail) use ($levelId) {
+            $inLevel = Lesson::join('course_sections', 'lessons.section_id', '=', 'course_sections.section_id')
+                ->where('lessons.lesson_id', $value)
+                ->where('course_sections.level_id', $levelId)
+                ->exists();
+            if (!$inLevel) {
+                $fail(trans('validation.exists'));
+            }
+        }];
+    }
+
+    /** Значение для сохранения: урок уровня или null (первый урок — тоже null) */
+    protected function startLessonId($value, $levelId): ?int
+    {
+        if (!$value) {
+            return null;
+        }
+
+        $ids = app(\App\Services\CourseService::class)->levelLessonIdsFrom($levelId);
+        if (!in_array((int) $value, $ids, true) || (int) $value === ($ids[0] ?? null)) {
+            return null;
+        }
+
+        return (int) $value;
+    }
+
+    /** У группы уже прошёл хотя бы один урок — стартовый урок не меняется */
+    protected function startLessonLocked($groupId): bool
+    {
+        return Conference::where('group_id', $groupId)
+            ->where('start_time', '<=', now())
+            ->exists();
     }
 
     /** «Первый урок бесплатно» — см. GroupInvite::grantFirstFreeLesson */

@@ -45,8 +45,15 @@ class ConferenceService
         return $conference;
     }
 
-    public function createConferences($group_id, $level_id, $start_time, $selected_days, $all_lessons_is_conference){
-        $schedule = $this->generateScheduleDates($level_id, $start_time, $selected_days, $all_lessons_is_conference);
+    // $start_lesson_id — урок, с которого начинается расписание (null — с первого)
+    public function createConferences($group_id, $level_id, $start_time, $selected_days, $all_lessons_is_conference, $start_lesson_id = null){
+        $schedule = $this->generateScheduleDates(
+            $level_id,
+            $start_time,
+            $selected_days,
+            $all_lessons_is_conference,
+            $this->courseService->levelLessonIdsFrom($level_id, $start_lesson_id)
+        );
 
         foreach ($schedule as $item) {
             $this->createConference(
@@ -64,58 +71,58 @@ class ConferenceService
         $level_id, 
         $start_time, 
         $selected_days, 
-        $all_lessons_is_conference, 
-        $schedule_option
+        $all_lessons_is_conference,
+        $schedule_option,
+        $start_lesson_id = null
     ) {
         DB::transaction(function () use (
-            $group_id, 
-            $level_id, 
-            $start_time, 
-            $selected_days, 
+            $group_id,
+            $level_id,
+            $start_time,
+            $selected_days,
             $all_lessons_is_conference,
-            $schedule_option
+            $schedule_option,
+            $start_lesson_id
         ) {
             $group = Group::findOrFail($group_id);
             $operatorId = auth()->user()->user_id;
             $now = Carbon::now();
 
+            // Уроки уровня по порядку, начиная со стартового урока группы
+            $programLessonIds = $this->courseService->levelLessonIdsFrom($level_id, $start_lesson_id);
+
             if ($schedule_option === 'only_future') {
                 // === РЕЖИМ 1: Изменения только для будущих уроков ===
 
-                // 1. Находим крайний пройденный урок (по максимальной секции и sort_num)
-                $lastConference = Conference::join('lessons', 'conferences.lesson_id', '=', 'lessons.lesson_id')
-                    ->join('course_sections', 'lessons.section_id', '=', 'course_sections.section_id')
-                    ->where('conferences.group_id', $group_id)
-                    ->where('conferences.start_time', '<=', $now->format('Y-m-d H:i:s'))
-                    ->orderBy('course_sections.section_id', 'desc')
-                    ->orderBy('lessons.sort_num', 'desc')
-                    ->select('course_sections.section_id', 'lessons.sort_num')
-                    ->first();
+                // 1. Крайний пройденный урок — по порядку уроков уровня (тот же
+                //    порядок, что у расписания: sort_num раздела, затем урока).
+                //    Раньше разделы сравнивались по section_id: если разделы
+                //    переставляли, пересчёт мог выбросить или повторить уроки
+                $passedLessonIds = Conference::where('group_id', $group_id)
+                    ->where('start_time', '<=', $now->format('Y-m-d H:i:s'))
+                    ->pluck('lesson_id')
+                    ->map(fn ($id) => (int) $id)
+                    ->all();
 
-                // 2. Запрашиваем все уроки уровня с учетом нового значения $all_lessons_is_conference
-                $futureLessonsQuery = Lesson::leftJoin('types_of_lessons', 'lessons.lesson_type_id', '=', 'types_of_lessons.lesson_type_id')
-                    ->join('course_sections', 'lessons.section_id', '=', 'course_sections.section_id')
-                    ->where('course_sections.level_id', '=', $level_id);
+                $sequence = $this->courseService->levelLessonSequence($level_id)
+                    ->pluck('lesson_id')
+                    ->map(fn ($id) => (int) $id)
+                    ->values()
+                    ->all();
 
-                if ((int)$all_lessons_is_conference === 0) {
-                    $futureLessonsQuery->whereIn('types_of_lessons.lesson_type_slug', ['conference', 'file_test']);
+                $lastIndex = -1;
+                foreach ($sequence as $index => $lessonId) {
+                    if (in_array($lessonId, $passedLessonIds, true)) {
+                        $lastIndex = $index;
+                    }
                 }
 
-                // 3. Отсекаем все, что было ДО (или РАВНО) последнему пройденному уроку
-                if ($lastConference) {
-                    $lastSectionId = $lastConference->section_id;
-                    $lastSortNum   = $lastConference->sort_num;
-
-                    $futureLessonsQuery->where(function ($query) use ($lastSectionId, $lastSortNum) {
-                        $query->where('course_sections.section_id', '>', $lastSectionId)
-                            ->orWhere(function ($q) use ($lastSectionId, $lastSortNum) {
-                                $q->where('course_sections.section_id', '=', $lastSectionId)
-                                ->where('lessons.sort_num', '>', $lastSortNum);
-                            });
-                    });
-                }
-
-                $futureLessonIds = $futureLessonsQuery->pluck('lessons.lesson_id')->toArray();
+                // 2–3. Уроки после последнего пройденного и не раньше стартового.
+                //      Фильтр по типу урока (только с учителем) — в generateScheduleDates
+                $futureLessonIds = array_values(array_intersect(
+                    array_slice($sequence, $lastIndex + 1),
+                    $programLessonIds
+                ));
 
                 // Если будущих уроков не осталось — завершаем
                 if (empty($futureLessonIds)) {
@@ -144,10 +151,11 @@ class ConferenceService
                 // === РЕЖИМ 2: Полный пересчет всего расписания с самого начала ===
 
                 $schedule = $this->generateScheduleDates(
-                    $level_id, 
-                    $start_time, 
-                    $selected_days, 
-                    $all_lessons_is_conference
+                    $level_id,
+                    $start_time,
+                    $selected_days,
+                    $all_lessons_is_conference,
+                    $programLessonIds
                 );
 
                 $newLessonIds = array_column($schedule, 'lesson_id');

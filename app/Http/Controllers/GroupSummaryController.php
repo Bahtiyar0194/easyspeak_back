@@ -45,7 +45,7 @@ class GroupSummaryController extends Controller
             ->join('users as mentor', 'mentor.user_id', '=', 'groups.mentor_id')
             ->where('groups.group_id', $group_id)
             ->where('groups.status_type_id', '!=', GroupStatus::removedId())
-            ->select('groups.group_id', 'groups.level_id', 'groups.mentor_id', 'mentor.school_id')
+            ->select('groups.group_id', 'groups.level_id', 'groups.start_lesson_id', 'groups.mentor_id', 'mentor.school_id')
             ->first();
 
         if (!$group || (!$user->hasRole('super_admin') && (int) $group->school_id !== (int) $user->school_id)) {
@@ -129,7 +129,7 @@ class GroupSummaryController extends Controller
             ->selectRaw('conference_members.member_id, MAX(conference_members.created_at) as last_at')
             ->pluck('last_at', 'member_id');
 
-        $programPercent = $this->programPercent($group->level_id, $learnerIds);
+        $programPercent = $this->programPercent($group->level_id, $learnerIds, $group->start_lesson_id);
 
         // Оплаченные будущие уроки группы — только администрации
         $paidAhead = [];
@@ -223,16 +223,24 @@ class GroupSummaryController extends Controller
 
     /**
      * Прогресс по программе уровня — та же формула, что в get_level_grade:
-     * среднее по урокам раздела, затем среднее по разделам
+     * среднее по урокам раздела, затем среднее по разделам.
+     * Группа начала со стартового урока — считаем от него: уроки до него
+     * и разделы, где не осталось уроков, не учитываются
      */
-    protected function programPercent($levelId, array $learnerIds): array
+    protected function programPercent($levelId, array $learnerIds, $startLessonId = null): array
     {
+        $programIds = app(\App\Services\CourseService::class)->levelLessonIdsFrom($levelId, $startLessonId);
+
         $lessons = DB::table('lessons')
             ->join('course_sections', 'course_sections.section_id', '=', 'lessons.section_id')
             ->where('course_sections.level_id', $levelId)
+            ->whereIn('lessons.lesson_id', $programIds)
             ->get(['lessons.lesson_id', 'lessons.section_id']);
 
-        $sectionsCount = DB::table('course_sections')->where('level_id', $levelId)->count();
+        // Без стартового урока — как раньше: все разделы уровня
+        $sectionsCount = $startLessonId
+            ? $lessons->pluck('section_id')->unique()->count()
+            : DB::table('course_sections')->where('level_id', $levelId)->count();
         if (!$sectionsCount || !$learnerIds) {
             return [];
         }

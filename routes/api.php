@@ -213,6 +213,8 @@ Route::group([
             Route::post('/get', [GroupController::class, 'get_groups']);
             Route::post('/create', [GroupController::class, 'create'])->middleware('check_roles:3');
             Route::get('/get/{group_id}', [GroupController::class, 'get_group']);
+            // Уроки уровня — для выбора «Начать с урока»
+            Route::get('/level_lessons/{level_id}', [GroupController::class, 'level_lessons']);
             // Сводка успеваемости: строка на ученика
             Route::get('/summary/{group_id}', [\App\Http\Controllers\GroupSummaryController::class, 'get']);
             Route::post('/update/{group_id}', [GroupController::class, 'update'])->middleware('check_roles:4');
