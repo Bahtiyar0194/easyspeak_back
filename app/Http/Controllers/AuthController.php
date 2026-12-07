@@ -132,6 +132,15 @@ class AuthController extends Controller
             if (isset($getSchoolUser)) {
                 return response()->json(['email' => [trans('auth.user_already_exists')]], 422);
             }
+
+            // Регистрация по ссылке-приглашению: после регистрации — сразу в группу
+            if ($request->filled('invite_token')) {
+                $inviteGroup = app(\App\Services\GroupInvite::class)->findByToken($request->invite_token, $school->school_id);
+
+                if (!$inviteGroup) {
+                    return response()->json(['invite' => [trans('auth.invite_invalid')], 'message' => trans('auth.invite_invalid')], 422);
+                }
+            }
         } else {
             return response()->json(['registration_failed' => 'First registration: true or false'], 422);
         }
@@ -188,6 +197,25 @@ class AuthController extends Controller
         $new_user_role->user_id = $new_user->user_id;
         $new_user_role->role_type_id = 5;
         $new_user_role->save();
+
+        // Ученик по ссылке-приглашению — в группу. Группу перепроверяем под
+        // блокировкой: её могли за это время отправить в архив или выключить ссылку
+        if (isset($inviteGroup)) {
+            $joined = \DB::transaction(function () use ($inviteGroup, $new_user, $school, $request) {
+                \DB::table('groups')->where('group_id', $inviteGroup->group_id)->lockForUpdate()->first();
+
+                $invites = app(\App\Services\GroupInvite::class);
+                $group = $invites->findByToken($request->invite_token, $school->school_id);
+                if (!$group) {
+                    return null;
+                }
+
+                $invites->join($group, $new_user);
+                return $group->group_name;
+            });
+
+            $school->invite_group = $joined;
+        }
 
         return response()->json($school, 200);
     }

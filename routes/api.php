@@ -221,7 +221,15 @@ Route::group([
             Route::post('/archive/{group_id}', [\App\Http\Controllers\GroupArchiveController::class, 'archive']);
             Route::post('/restore/{group_id}', [\App\Http\Controllers\GroupArchiveController::class, 'restore']);
             Route::post('/delete/{group_id}', [\App\Http\Controllers\GroupArchiveController::class, 'destroy']);
+            // Ссылка-приглашение (роли проверяет GroupInvite::canManage)
+            Route::post('/invite/{group_id}/refresh', [\App\Http\Controllers\GroupInviteController::class, 'refresh']);
+            Route::post('/invite/{group_id}/disable', [\App\Http\Controllers\GroupInviteController::class, 'disable']);
+            // Вошедший ученик присоединяется по ссылке
+            Route::post('/invite_join/{token}', [\App\Http\Controllers\GroupInviteController::class, 'join'])->middleware('throttle:20,1');
         });
+
+        // Без входа: что за группа в приглашении
+        Route::get('/invite_info/{token}', [\App\Http\Controllers\GroupInviteController::class, 'info'])->middleware('throttle:60,1');
     });
 
     // Страница «Помощь»: пройденные пошаговые инструкции

@@ -29,4 +29,8 @@ return [
     'pick_expired' => 'The school selection has expired. Please sign in again.',
     'wrong_password' => 'Wrong password.',
     'email_not_found' => 'No user with this E-Mail address was found.',
+    // Group invite link
+    'invite_invalid' => 'The invitation is no longer valid: the link was turned off or renewed. Ask the school for a new one.',
+    'invite_not_learner' => 'Only a learner can join a group by link.',
+    'invite_other_group' => 'You already study this level in the group ":group".',
 ];

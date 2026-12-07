@@ -382,6 +382,13 @@ class GroupController extends Controller
         // Присваиваем результат
         $group->days = $resultDays;
 
+        // Ссылка-приглашение — только персоналу: администрации и учителю этой группы
+        $invites = app(\App\Services\GroupInvite::class);
+        $inviteGroup = $invites->findGroup($group->group_id);
+        $group->can_invite = $invites->canManage($auth_user, $inviteGroup);
+        $group->invite_token = $group->can_invite ? $inviteGroup->invite_token : null;
+        $group->makeVisible('invite_token');
+
         return response()->json($group, 200);
     }
 
@@ -1059,48 +1066,9 @@ class GroupController extends Controller
         return response()->json('success', 200);
     }
 
-    /**
-     * «Первый урок бесплатно»: ближайший урок группы, который ещё НЕ ЗАКОНЧИЛСЯ.
-     * Раньше брался урок, который ещё не начался: если группу создавали во время
-     * первого урока (или после него в тот же день), бесплатным становился второй,
-     * и в идущий урок ученика не пускало («Доступ разрешён только когда…»).
-     *
-     * Выдаём только тем, у кого среди уроков группы ещё нет бесплатного, —
-     * повторное сохранение группы не раздаёт новые бесплатные уроки.
-     */
+    /** «Первый урок бесплатно» — см. GroupInvite::grantFirstFreeLesson */
     protected function grantFirstFreeLesson($group_id, array $memberIds): void
     {
-        $firstConference = Conference::where('group_id', $group_id)
-            ->where('end_time', '>', now())
-            ->orderBy('start_time', 'asc')
-            ->first();
-
-        if (!$firstConference || empty($memberIds)) {
-            return;
-        }
-
-        $groupLessonIds = Conference::where('group_id', $group_id)->pluck('lesson_id');
-
-        foreach (array_unique($memberIds) as $memberId) {
-            $hasFree = BoughtLesson::where('learner_id', $memberId)
-                ->whereIn('lesson_id', $groupLessonIds)
-                ->where('is_free', 1)
-                ->exists();
-
-            $alreadyHasLesson = BoughtLesson::where('learner_id', $memberId)
-                ->where('lesson_id', $firstConference->lesson_id)
-                ->exists();
-
-            if ($hasFree || $alreadyHasLesson) {
-                continue;
-            }
-
-            BoughtLesson::create([
-                'learner_id' => $memberId,
-                'lesson_id' => $firstConference->lesson_id,
-                'iniciator_id' => auth()->user()->user_id,
-                'is_free' => 1,
-            ]);
-        }
+        app(\App\Services\GroupInvite::class)->grantFirstFreeLesson($group_id, $memberIds, auth()->user()->user_id);
     }
 }
