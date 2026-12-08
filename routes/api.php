@@ -54,25 +54,25 @@ Route::group([
     Route::group([
         'prefix' => 'auth'
     ], function ($router) {
-        Route::post('/login', [AuthController::class, 'login']);
-        Route::post('/register', [AuthController::class, 'register']);
-        Route::post('/password_recovery', [AuthController::class, 'password_recovery']);
-        Route::get('/check_email_hash/{hash}', [AuthController::class, 'check_email_hash']);
-        Route::post('/new_password/{hash}', [AuthController::class, 'new_password']);
+        Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:auth-login');
+        Route::post('/register', [AuthController::class, 'register'])->middleware('throttle:auth-ip');
+        Route::post('/password_recovery', [AuthController::class, 'password_recovery'])->middleware('throttle:auth-recovery');
+        Route::get('/check_email_hash/{hash}', [AuthController::class, 'check_email_hash'])->middleware('throttle:auth-ip');
+        Route::post('/new_password/{hash}', [AuthController::class, 'new_password'])->middleware('throttle:auth-ip');
 
         Route::group(['prefix' => 'google'], function () {
             Route::get('redirect', [AuthController::class, 'redirect_to_google']);
-            Route::get('/callback', [AuthController::class, 'google_callback']);
+            Route::get('/callback', [AuthController::class, 'google_callback'])->middleware('throttle:auth-ip');
         });
 
         Route::group(['prefix' => 'telegram'], function () {
             Route::get('/redirect', [TelegramWebhookController::class, 'show_telegram_auth_hub']);
-            Route::post('/callback', [AuthController::class, 'telegram_callback']);
+            Route::post('/callback', [AuthController::class, 'telegram_callback'])->middleware('throttle:auth-ip');
         });
 
-        Route::post('/one_time_code', [AuthController::class, 'one_time_code']);
-        Route::post('/pick_school/list', [AuthController::class, 'pick_school_list']);
-        Route::post('/pick_school', [AuthController::class, 'pick_school']);
+        Route::post('/one_time_code', [AuthController::class, 'one_time_code'])->middleware('throttle:auth-ip');
+        Route::post('/pick_school/list', [AuthController::class, 'pick_school_list'])->middleware('throttle:auth-ip');
+        Route::post('/pick_school', [AuthController::class, 'pick_school'])->middleware('throttle:auth-ip');
 
         // Картинка аватара — без авторизации, её запрашивает <img>
         Route::get('/get_avatar/{file_name}', [AuthController::class, 'get_avatar']);
@@ -80,7 +80,7 @@ Route::group([
         Route::group(['middleware' => ['auth:sanctum']], function () {
             Route::get('/me', [AuthController::class, 'me']);
             Route::get('/my_schools', [AuthController::class, 'my_schools']);
-            Route::post('/switch_school', [AuthController::class, 'switch_school']);
+            Route::post('/switch_school', [AuthController::class, 'switch_school'])->middleware('throttle:10,1');
             Route::post('/change_mode/{role_type_id}', [AuthController::class, 'change_mode']);
             Route::post('/change_language/{lang_tag}', [AuthController::class, 'change_language']);
             //Route::post('/change_theme/{theme_slug}', [AuthController::class, 'change_theme']);

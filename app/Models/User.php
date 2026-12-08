@@ -73,6 +73,8 @@ class User extends Authenticatable
     protected $hidden = [
         'password',
         'remember_token',
+        // Старый код сброса пароля (сейчас коды в кэше) — наружу не отдаём
+        'email_hash',
     ];
 
     /**

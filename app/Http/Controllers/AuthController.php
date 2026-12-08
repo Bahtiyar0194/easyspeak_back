@@ -74,7 +74,7 @@ class AuthController extends Controller
 
         app()->setLocale($request->lang);
 
-        $language = Language::where('lang_tag', '=', $request->lang)->first();
+        $language = $this->language($request->lang);
 
         if ($validator->fails()) {
             return response()->json($validator->errors(), 422);
@@ -231,7 +231,7 @@ class AuthController extends Controller
 
         app()->setLocale($request->lang);
 
-        $language = Language::where('lang_tag', '=', $request->lang)->first();
+        $language = $this->language($request->lang);
 
         if ($validator->fails()) {
             return response()->json($validator->errors(), 422);
@@ -272,8 +272,10 @@ class AuthController extends Controller
             ->where('school_id', $getSchool->school_id)
             ->first();
 
+        // Тот же ответ, что и на неверный пароль: иначе по ответу можно
+        // проверить, есть ли в школе аккаунт с чужим email
         if (!isset($getSchoolUser)) {
-            return response()->json(['email' => [trans('auth.not_found')]], 401);
+            return response()->json(['auth_failed' => [trans('auth.failed')]], 401);
         }
 
         $userdata = array(
@@ -293,8 +295,45 @@ class AuthController extends Controller
         return response()->json($this->issueLogin($getSchoolUser, $language), 200);
     }
 
+    // Способы входа. Записываются в название токена: переход в другую школу
+    // без пароля разрешён, только если ЭТОТ вход был через тот же Google/Telegram
+    const VIA_PASSWORD = 'password';
+    const VIA_GOOGLE = 'google';
+    const VIA_TELEGRAM = 'telegram';
+
+    private function issueToken(User $user, string $via): string
+    {
+        return $user->createToken('auth:' . $via)->plainTextToken;
+    }
+
+    // Как выполнен текущий вход. Старые токены (до этой правки) — как по паролю
+    private function loginVia(Request $request): string
+    {
+        $token = $request->user() ? $request->user()->currentAccessToken() : null;
+        $name = $token instanceof \Laravel\Sanctum\PersonalAccessToken ? (string) $token->name : '';
+        $via = Str::startsWith($name, 'auth:') ? substr($name, 5) : '';
+
+        return in_array($via, [self::VIA_GOOGLE, self::VIA_TELEGRAM], true) ? $via : self::VIA_PASSWORD;
+    }
+
+    // Одноразовый код входа (60 секунд) — после Google/Telegram и смены школы
+    private function putLoginCode(int $userId, string $via): string
+    {
+        $code = Str::random(40);
+        Cache::put('auth_code_' . $code, ['user_id' => $userId, 'via' => $via], now()->addSeconds(60));
+
+        return $code;
+    }
+
+    // Язык из запроса; неизвестный код — русский, а не ошибка 500
+    private function language($tag)
+    {
+        return Language::where('lang_tag', '=', $tag)->first()
+            ?? Language::where('lang_tag', '=', 'ru')->first();
+    }
+
     // Токен и домен школы для входа. Домен нужен фронту, чтобы запомнить школу
-    private function issueLogin(User $user, $language = null): array
+    private function issueLogin(User $user, $language = null, string $via = self::VIA_PASSWORD): array
     {
         if ($language) {
             $user->lang_id = $language->lang_id;
@@ -303,19 +342,31 @@ class AuthController extends Controller
         $user->save();
 
         return [
-            'token' => $user->createToken(Str::random(60))->plainTextToken,
+            'token' => $this->issueToken($user, $via),
             'school_domain' => School::where('school_id', $user->school_id)->value('school_domain'),
         ];
     }
 
     // Список школ на выбор и одноразовый билет (10 минут) на вход в одну из них
-    private function schoolChoice(array $userIds): array
+    private function schoolChoice(array $userIds, string $via = self::VIA_PASSWORD): array
     {
         $schools = $this->accountSchools($userIds);
         $ticket = Str::random(40);
-        Cache::put('auth_pick_' . $ticket, $schools->pluck('user_id')->all(), now()->addMinutes(10));
+        Cache::put('auth_pick_' . $ticket, ['user_ids' => $schools->pluck('user_id')->all(), 'via' => $via], now()->addMinutes(10));
 
         return ['choose_school' => true, 'ticket' => $ticket, 'schools' => $schools->values()];
+    }
+
+    // Содержимое билета выбора школы: [ids, способ входа]
+    private function pickTicket($ticket): array
+    {
+        $payload = Cache::get('auth_pick_' . $ticket);
+
+        if (!is_array($payload) || !isset($payload['user_ids'])) {
+            return [[], self::VIA_PASSWORD];
+        }
+
+        return [array_map('intval', $payload['user_ids']), $payload['via'] ?? self::VIA_PASSWORD];
     }
 
     private function accountSchools(array $userIds)
@@ -330,7 +381,7 @@ class AuthController extends Controller
     // Список школ по билету — для страницы входа после Google/Telegram
     public function pick_school_list(Request $request)
     {
-        $userIds = Cache::get('auth_pick_' . $request->ticket);
+        [$userIds] = $this->pickTicket($request->ticket);
 
         if (!$userIds) {
             return response()->json(['message' => trans('auth.pick_expired')], 401);
@@ -349,9 +400,9 @@ class AuthController extends Controller
 
         app()->setLocale($request->lang);
 
-        $userIds = Cache::get('auth_pick_' . $request->ticket);
+        [$userIds, $via] = $this->pickTicket($request->ticket);
 
-        if (!$userIds || !in_array((int) $request->user_id, array_map('intval', $userIds), true)) {
+        if (!$userIds || !in_array((int) $request->user_id, $userIds, true)) {
             return response()->json(['message' => trans('auth.pick_expired')], 401);
         }
 
@@ -363,9 +414,7 @@ class AuthController extends Controller
             return response()->json(['message' => trans('auth.banned')], 401);
         }
 
-        $language = Language::where('lang_tag', '=', $request->lang)->first();
-
-        return response()->json($this->issueLogin($user, $language), 200);
+        return response()->json($this->issueLogin($user, $this->language($request->lang), $via), 200);
     }
 
     // Аккаунты с тем же email в других школах — для пункта «Сменить школу».
@@ -383,9 +432,11 @@ class AuthController extends Controller
             ->where('status_type_id', '!=', 2)
             ->get();
 
+        $via = $this->loginVia($request);
+
         $schools = $this->accountSchools($others->pluck('user_id')->all())
-            ->map(function ($row) use ($others, $me) {
-                $row->linked = $this->sameIdentity($me, $others->firstWhere('user_id', $row->user_id));
+            ->map(function ($row) use ($others, $me, $via) {
+                $row->linked = $this->sameIdentity($me, $others->firstWhere('user_id', $row->user_id), $via);
                 return $row;
             });
 
@@ -393,12 +444,16 @@ class AuthController extends Controller
     }
 
     // Переход в другую школу. Email у нас не подтверждается: кто угодно может
-    // зарегистрировать школу на чужой email, поэтому без пароля целевого аккаунта
-    // пускаем только при том же Google или Telegram.
+    // зарегистрировать аккаунт на чужой email. Google при входе привязывается
+    // ко всем аккаунтам с его email — в том числе к такому поддельному, пароль
+    // от которого знает злоумышленник. Поэтому без пароля целевого аккаунта
+    // пускаем, только если ТЕКУЩИЙ вход был через тот же Google или Telegram:
+    // вошедший по паролю всегда вводит пароль целевой школы.
     // Возвращает одноразовый код: фронт откроет вход нужной школы с ?otc=
     public function switch_school(Request $request)
     {
         $me = $request->user();
+        $via = $this->loginVia($request);
 
         $target = User::where('user_id', $request->user_id)
             ->where('user_id', '!=', $me->user_id)
@@ -411,14 +466,16 @@ class AuthController extends Controller
             return response()->json(['message' => trans('auth.not_found')], 404);
         }
 
-        if (!$this->sameIdentity($me, $target)) {
+        $linked = $this->sameIdentity($me, $target, $via);
+
+        if (!$linked) {
             if (!$target->password || !Hash::check((string) $request->password, $target->password)) {
                 return response()->json(['password' => [trans('auth.wrong_password')]], 422);
             }
         }
 
-        $code = Str::random(40);
-        Cache::put('auth_code_' . $code, $target->user_id, now()->addSeconds(60));
+        // Новый вход наследует способ: по паролю — как вход по паролю
+        $code = $this->putLoginCode($target->user_id, $linked ? $via : self::VIA_PASSWORD);
 
         $token = $me->currentAccessToken();
         if ($token instanceof \Laravel\Sanctum\PersonalAccessToken) {
@@ -431,14 +488,50 @@ class AuthController extends Controller
         ], 200);
     }
 
-    private function sameIdentity(User $a, ?User $b): bool
+    // Тот же Google / Telegram — и текущий вход выполнен именно через него
+    private function sameIdentity(User $a, ?User $b, string $via): bool
     {
         if (!$b) {
             return false;
         }
 
-        return ($a->google_id && $a->google_id === $b->google_id)
-            || ($a->telegram_id && (string) $a->telegram_id === (string) $b->telegram_id);
+        if ($via === self::VIA_GOOGLE) {
+            return $a->google_id && (string) $a->google_id === (string) $b->google_id;
+        }
+
+        if ($via === self::VIA_TELEGRAM) {
+            return $a->telegram_id && (string) $a->telegram_id === (string) $b->telegram_id;
+        }
+
+        return false;
+    }
+
+    // Код сброса пароля живёт час и только в кэше: раньше он хранился в
+    // users.email_hash без срока, а запрос восстановления менял статус
+    // пользователя (в том числе снимал блокировку после смены пароля)
+    const PASSWORD_RESET_MINUTES = 60;
+
+    private function passwordResetUser($hash): ?User
+    {
+        if (!is_string($hash) || !preg_match('/^[A-Za-z0-9]{32,64}$/', $hash)) {
+            return null;
+        }
+
+        $userId = Cache::get('password_reset_' . $hash);
+        $user = $userId ? User::find($userId) : null;
+
+        // Заблокированному ссылка не помогает
+        return $user && $user->status_type_id != 2 ? $user : null;
+    }
+
+    private function passwordResetUrl(Request $request, User $user): string
+    {
+        $hash = Str::random(48);
+        Cache::put('password_reset_' . $hash, $user->user_id, now()->addMinutes(self::PASSWORD_RESET_MINUTES));
+
+        // Адрес сайта — только наш (заголовок Origin присылает клиент: с чужим
+        // Origin ссылка в настоящем письме вела бы на сайт злоумышленника)
+        return \App\Services\ReturnUrl::safe($request->header('Origin')) . '/auth/change-password/' . $hash;
     }
 
     public function password_recovery(Request $request)
@@ -452,31 +545,29 @@ class AuthController extends Controller
         $validator = Validator::make($request->all(), $rules);
 
         app()->setLocale($request->lang);
-        $language = Language::where('lang_tag', '=', $request->lang)->first();
 
         if ($validator->fails()) {
             return response()->json($validator->errors(), 422);
         }
 
+        // Ответ всегда «письмо отправлено», есть такой аккаунт или нет: иначе по
+        // ответу можно было бы проверить, зарегистрирован ли чужой email
+        $sent = response()->json("success", 200);
+
         // Без домена: одно письмо, в нём своя ссылка для каждой школы с этим email.
-        // Список школ показываем только в письме, а не на странице: иначе любой
-        // увидел бы, в каких школах есть аккаунт с чужим email
+        // Список школ показываем только в письме, а не на странице
         if (!$request->filled('school_domain')) {
             $users = User::where('email', $request->email)->where('status_type_id', '!=', 2)->get();
 
             if ($users->isEmpty()) {
-                return response()->json(['email' => [trans('auth.email_not_found')]], 401);
+                return $sent;
             }
 
             $accounts = [];
             foreach ($users as $user) {
-                $user->email_hash = Str::random(32);
-                $user->status_type_id = 5;
-                $user->save();
-
                 $accounts[] = (object) [
                     'school_name' => School::where('school_id', $user->school_id)->value('school_name'),
-                    'recovery_url' => $request->header('Origin') . '/auth/change-password/' . $user->email_hash,
+                    'recovery_url' => $this->passwordResetUrl($request, $user),
                 ];
             }
 
@@ -489,7 +580,7 @@ class AuthController extends Controller
 
             Mail::to($request->email)->send(new PasswordRecoveryMail($mail_body));
 
-            return response()->json("success", 200);
+            return $sent;
         }
 
         $getSchool = School::where('school_domain', $request->school_domain)->first();
@@ -500,44 +591,33 @@ class AuthController extends Controller
 
         $getSchoolUser = User::where('email', $request->email)
             ->where('school_id', $getSchool->school_id)
+            ->where('status_type_id', '!=', 2)
             ->first();
 
         if (!isset($getSchoolUser)) {
-            return response()->json(['email' => [trans('auth.not_found')]], 401);
+            return $sent;
         }
-
-        $email_hash = Str::random(32);
-
-        $getSchoolUser->email_hash = $email_hash;
-        $getSchoolUser->status_type_id = 5;
-        $getSchoolUser->save();
 
         $mail_body = new \stdClass();
         $mail_body->subject = $getSchool->school_name.' | Восстановление пароля.';
         $mail_body->first_name = $getSchoolUser->first_name;
-        $mail_body->recovery_url = $request->header('Origin') . '/auth/change-password/'.$email_hash;
+        $mail_body->recovery_url = $this->passwordResetUrl($request, $getSchoolUser);
         $mail_body->school_name = $getSchool->school_name;
 
         Mail::to($getSchoolUser->email)->send(new PasswordRecoveryMail($mail_body));
 
-        return response()->json("success", 200);
+        return $sent;
     }
 
     public function check_email_hash(Request $request)
     {
-        $getUser = User::where('email_hash', '=', $request->hash)
-            ->where('status_type_id', '=', 5)
-            ->select(
-                'first_name'
-            )
-            ->first();
+        $user = $this->passwordResetUser($request->hash);
 
-        if(isset($getUser)){
-            return response()->json($getUser, 200);
-        }
-        else{
+        if (!$user) {
             return response()->json(['invalid' => true], 422);
         }
+
+        return response()->json(['first_name' => $user->first_name], 200);
     }
 
     public function new_password(Request $request){
@@ -550,20 +630,21 @@ class AuthController extends Controller
             return response()->json($validator->errors(), 422);
         }
 
-        $getUser = User::where('email_hash', '=', $request->hash)
-            ->where('status_type_id', '=', 5)
-            ->first();
+        $user = $this->passwordResetUser($request->hash);
 
-        if(isset($getUser)){
-            $getUser->password = bcrypt($request->password);
-            $getUser->status_type_id = 1;
-            $getUser->save();
-
-            return response()->json("success", 200);
-        }
-        else{
+        if (!$user) {
             return response()->json(['invalid' => true], 422);
         }
+
+        Cache::forget('password_reset_' . $request->hash);
+
+        $user->password = bcrypt($request->password);
+        $user->save();
+
+        // Пароль сбросили — все прежние сессии (в том числе чужие) закрываем
+        $user->tokens()->delete();
+
+        return response()->json("success", 200);
     }
 
     public function redirect_to_google(Request $request)
@@ -598,7 +679,7 @@ class AuthController extends Controller
         $school_id = $state_data['school_id'] ?? null;
         $lang_tag = $state_data['lang_tag'] ?? 'ru';
 
-        $language = Language::where('lang_tag', '=', $lang_tag)->first();
+        $language = $this->language($lang_tag);
 
         try {
             // Вход без передачи аргумента в user()
@@ -619,7 +700,7 @@ class AuthController extends Controller
                     }
                 }
 
-                return $this->socialFinish($return_url, $users);
+                return $this->socialFinish($return_url, $users, self::VIA_GOOGLE);
             }
 
             // Поиск пользователя
@@ -629,6 +710,10 @@ class AuthController extends Controller
                 ->orWhere('email', $google_user->getEmail());
             })
             ->first();
+
+            if ($user && $user->status_type_id == 2) {
+                return redirect()->away($return_url . '/auth/login?social_error=banned');
+            }
 
             if ($user) {
                 if (!$user->google_id) {
@@ -665,16 +750,14 @@ class AuthController extends Controller
                 $new_user_role->save();
             }
 
-            $one_time_code = Str::random(40);
-            Cache::put('auth_code_'.$one_time_code, $user->user_id, now()->addSeconds(60));
+            $one_time_code = $this->putLoginCode($user->user_id, self::VIA_GOOGLE);
 
             return redirect()->away($return_url . '/auth/login?otc=' . $one_time_code);
 
         } catch (\Throwable $e) {
-            return response()->json([
-                'status' => 'error',
-                'message' => 'Ошибка авторизации: '.$e->getMessage(),
-            ], 401);
+            // Подробности — в лог, человеку — общее сообщение на странице входа
+            \Log::warning('Google login failed: ' . $e->getMessage());
+            return redirect()->away($return_url . '/auth/login?social_error=failed');
         }
     }
 
@@ -686,7 +769,8 @@ class AuthController extends Controller
             'return_url' => 'required',
             'id'         => 'required',
             'first_name' => 'required',
-            'hash'       => 'required',
+            'auth_date'  => 'required|integer',
+            'hash'       => 'required|string',
         ]);
 
         $site_configuration = SiteConfiguration::find(1);
@@ -705,12 +789,18 @@ class AuthController extends Controller
         $return_url = \App\Services\ReturnUrl::safe($request->return_url);
         $telegram_id = $request->id;
 
-        $language = Language::where('lang_tag', '=', $lang_tag)->first();
+        // Подписанные данные действуют сутки: однажды перехваченные (из
+        // истории браузера, логов) нельзя повторять бесконечно
+        if (time() - (int) $request->auth_date > 86400) {
+            return redirect()->away($return_url . '/auth/login?social_error=failed');
+        }
+
+        $language = $this->language($lang_tag);
 
         // Вход с главной страницы: только в существующие аккаунты, во всех школах
         if (!$school_id) {
             $users = User::where('telegram_id', $telegram_id)->where('status_type_id', '!=', 2)->get();
-            return $this->socialFinish($return_url, $users);
+            return $this->socialFinish($return_url, $users, self::VIA_TELEGRAM);
         }
 
         try {
@@ -718,6 +808,10 @@ class AuthController extends Controller
             $user = User::where('school_id', $school_id)
             ->where('telegram_id', $telegram_id)
             ->first();
+
+            if ($user && $user->status_type_id == 2) {
+                return redirect()->away($return_url . '/auth/login?social_error=banned');
+            }
 
             if ($user) {
                 if(!$user->avatar){
@@ -728,8 +822,8 @@ class AuthController extends Controller
             } else {
                 $user = User::create([
                     'school_id'         => $school_id,
-                    'first_name'        => $request->last_name ?? '',
-                    'last_name'         => $request->first_name ?? '',
+                    'first_name'        => $request->first_name ?? '',
+                    'last_name'         => $request->last_name ?? '',
                     'telegram_id'       => $telegram_id,
                     'telegram_username' => $request->username ?? null,
                     'avatar'            => $request->photo_url ?? null,
@@ -745,34 +839,30 @@ class AuthController extends Controller
                 $new_user_role->save();
             }
 
-            $one_time_code = Str::random(40);
-            Cache::put('auth_code_'.$one_time_code, $user->user_id, now()->addSeconds(60));
+            $one_time_code = $this->putLoginCode($user->user_id, self::VIA_TELEGRAM);
 
             return redirect()->away($return_url . '/auth/login?otc=' . $one_time_code);
 
         } catch (\Throwable $e) {
-            return response()->json([
-                'status' => 'error',
-                'message' => 'Ошибка авторизации: '.$e->getMessage(),
-            ], 401);
+            \Log::warning('Telegram login failed: ' . $e->getMessage());
+            return redirect()->away($return_url . '/auth/login?social_error=failed');
         }
     }
 
     // Итог входа через Google/Telegram без школы: нет аккаунта — сообщение,
     // один — сразу вход, несколько — выбор школы на странице входа
-    private function socialFinish(string $return_url, $users)
+    private function socialFinish(string $return_url, $users, string $via)
     {
         if ($users->isEmpty()) {
             return redirect()->away($return_url . '/auth/login?social_error=not_found');
         }
 
         if ($users->count() > 1) {
-            $choice = $this->schoolChoice($users->pluck('user_id')->all());
+            $choice = $this->schoolChoice($users->pluck('user_id')->all(), $via);
             return redirect()->away($return_url . '/auth/login?pick=' . $choice['ticket']);
         }
 
-        $one_time_code = Str::random(40);
-        Cache::put('auth_code_' . $one_time_code, $users->first()->user_id, now()->addSeconds(60));
+        $one_time_code = $this->putLoginCode($users->first()->user_id, $via);
 
         return redirect()->away($return_url . '/auth/login?otc=' . $one_time_code);
     }
@@ -787,15 +877,21 @@ class AuthController extends Controller
         app()->setLocale($request->lang);
 
         // Достаем ID пользователя и СРАЗУ удаляем код из кэша (одноразовость)
-        $user_id = Cache::pull('auth_code_'.$request->code);
+        $payload = Cache::pull('auth_code_'.$request->code);
 
-        if (!$user_id) {
+        if (!is_array($payload) || empty($payload['user_id'])) {
             return response()->json(['message' => trans('auth.wrong_google_code')], 401);
         }
 
-        $user = User::findOrFail($user_id);
+        $user = User::findOrFail($payload['user_id']);
+
+        // Заблокированный не входит и через Google / Telegram / смену школы
+        if ($user->status_type_id == 2) {
+            return response()->json(['message' => trans('auth.banned')], 401);
+        }
+
         $school = School::findOrFail($user->school_id);
-        $token = $user->createToken(Str::random(60))->plainTextToken;
+        $token = $this->issueToken($user, $payload['via'] ?? self::VIA_PASSWORD);
 
         return response()->json([
             'token' => $token,
@@ -871,7 +967,7 @@ class AuthController extends Controller
     {
         $user = auth()->user();
 
-        $language = Language::where('lang_tag', '=', $request->lang_tag)->first();
+        $language = $this->language($request->lang_tag);
 
         $findUser = User::find($user->user_id);
         $findUser->lang_id = $language->lang_id;
@@ -1022,6 +1118,13 @@ class AuthController extends Controller
 
         $user->password = bcrypt($request->password);
         $user->save();
+
+        // Остальные сессии (другие устройства, возможно чужие) закрываем,
+        // текущую оставляем
+        $current = $request->user()->currentAccessToken();
+        $user->tokens()
+            ->when($current instanceof \Laravel\Sanctum\PersonalAccessToken, fn ($q) => $q->where('id', '!=', $current->id))
+            ->delete();
 
         return response()->json('Password changed', 200);
     }

@@ -59,5 +59,24 @@ class RouteServiceProvider extends ServiceProvider
         RateLimiter::for('api', function (Request $request) {
             return Limit::perMinute(180)->by(optional($request->user())->user_id ?: $request->ip());
         });
+
+        // Вход и восстановление пароля: строгий лимит на связку email + IP
+        // (подбор пароля к одному аккаунту) и щедрый — на IP: целый класс
+        // выходит в интернет с одного адреса и входит одновременно
+        $byEmail = fn (Request $request, string $name) => $name . ':' . mb_strtolower(trim((string) $request->input('email'))) . '|' . $request->ip();
+
+        RateLimiter::for('auth-login', fn (Request $request) => [
+            Limit::perMinute(10)->by($byEmail($request, 'login')),
+            Limit::perMinute(120)->by('login-ip:' . $request->ip()),
+        ]);
+
+        RateLimiter::for('auth-recovery', fn (Request $request) => [
+            Limit::perMinute(3)->by($byEmail($request, 'recovery')),
+            Limit::perMinute(30)->by('recovery-ip:' . $request->ip()),
+        ]);
+
+        // Одноразовые коды, выбор школы, регистрация, ссылки сброса: коды
+        // длинные и случайные, лимит — только от потока запросов с одного IP
+        RateLimiter::for('auth-ip', fn (Request $request) => Limit::perMinute(60)->by('auth-ip:' . $request->ip()));
     }
 }
