@@ -176,6 +176,8 @@ Route::group([
             Route::get('/get_conference/{conference_id}', [ConferenceController::class, 'get_conference']);
             Route::get('/get_conference_tasks/{conference_id}', [ConferenceController::class, 'get_conference_tasks']);
             Route::post('/run_task/{conference_id}/{task_id}', [ConferenceController::class, 'run_task'])->middleware('course_access:view');
+            // Сокет-сервер: кто подключился к уроку и может ли им управлять
+            Route::get('/socket_role/{conference_id}', [ConferenceController::class, 'socket_role']);
             Route::post('/accept/{uuid}', [ConferenceController::class, 'accept']);
             Route::post('/save_settings', [ConferenceController::class, 'save_settings']);
         });

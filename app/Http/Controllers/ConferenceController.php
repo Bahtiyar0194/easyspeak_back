@@ -623,9 +623,63 @@ class ConferenceController extends Controller
         }
     }
 
+    // Конференция по uuid: обычная (группа школы) или ИИ-школы (b2c)
+    private function findConferenceByUuid($uuid)
+    {
+        return Conference::where('uuid', $uuid)->first()
+            ?? B2cConference::where('uuid', $uuid)->first();
+    }
+
+    // Управлять уроком (запускать задания и материалы, вести доску) могут
+    // учитель урока, создатель конференции, суперадмин, владелец и
+    // администратор школы учителя — те же, кому фронт даёт эти кнопки
+    private function canManageConference(User $user, $conference): bool
+    {
+        if (!$conference) {
+            return false;
+        }
+
+        if ((int) $conference->mentor_id === (int) $user->user_id
+            || (int) $conference->operator_id === (int) $user->user_id) {
+            return true;
+        }
+
+        if ($user->hasRole(['super_admin'])) {
+            return true;
+        }
+
+        $mentorSchoolId = User::where('user_id', $conference->mentor_id)->value('school_id');
+
+        return $user->hasRole(['school_owner', 'school_admin'])
+            && (int) $mentorSchoolId === (int) $user->school_id;
+    }
+
+    // Для сокет-сервера: кто подключился и может ли управлять уроком.
+    // Сокет-сервер пересылает команды учителя (открыть задание, материал,
+    // тест, управление доской) только от тех, у кого can_manage
+    public function socket_role(Request $request)
+    {
+        $user = auth()->user();
+        $conference = $this->findConferenceByUuid($request->conference_id);
+
+        if (!$conference) {
+            return response()->json(['message' => 'Conference not found'], 404);
+        }
+
+        return response()->json([
+            'user_id' => $user->user_id,
+            'can_manage' => $this->canManageConference($user, $conference),
+        ], 200);
+    }
+
     public function run_task(Request $request)
     {
         $auth_user = auth()->user();
+
+        // Запускает задание для учеников только тот, кто ведёт урок
+        if (!$this->canManageConference($auth_user, $this->findConferenceByUuid($request->conference_id))) {
+            return response()->json(['message' => 'Access denied'], 403);
+        }
 
         if(!$this->schoolService->isAiSchoolDomain($auth_user->school_id)){
             $conference = Conference::select(
