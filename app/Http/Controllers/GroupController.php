@@ -248,7 +248,54 @@ class GroupController extends Controller
             $groups->where('groups.created_at', '<=', $created_at_to . ' 23:59:00');
         }
 
-        return response()->json($groups->paginate($per_page)->onEachSide(1), 200);
+        $page = $groups->paginate($per_page)->onEachSide(1);
+        $this->attachMembersPreview($page->getCollection());
+
+        return response()->json($page, 200);
+    }
+
+    // Сколько аватарок участников показывать в списке групп (остальные — «+N»)
+    const MEMBERS_PREVIEW = 3;
+
+    /**
+     * Первые участники каждой группы страницы — для стопки аватарок в списке.
+     * Один запрос на всю страницу, а не на каждую группу
+     */
+    protected function attachMembersPreview($groups): void
+    {
+        $ids = $groups->pluck('group_id')->all();
+        if (!$ids) {
+            return;
+        }
+
+        $members = DB::table('group_members')
+            ->join('users', 'users.user_id', '=', 'group_members.member_id')
+            ->whereIn('group_members.group_id', $ids)
+            ->whereIn('group_members.status_type_id', \App\Services\GroupStatus::memberStatuses())
+            ->orderBy('group_members.group_id')
+            ->orderBy('group_members.id')
+            ->select('group_members.group_id', 'users.user_id', 'users.first_name', 'users.last_name', 'users.avatar')
+            ->get()
+            ->groupBy('group_id');
+
+        foreach ($groups as $group) {
+            $all = $members[$group->group_id] ?? collect();
+
+            // Все участники через запятую — подсказка при наведении на стопку
+            $group->members_names = $all
+                ->map(fn ($m) => trim(html_entity_decode($m->last_name . ' ' . $m->first_name, ENT_QUOTES)))
+                ->implode(', ');
+
+            $group->members_preview = $all
+                ->take(self::MEMBERS_PREVIEW)
+                ->map(fn ($m) => [
+                    'user_id' => $m->user_id,
+                    'first_name' => $m->first_name,
+                    'last_name' => $m->last_name,
+                    'avatar' => $m->avatar,
+                ])
+                ->values();
+        }
     }
 
     /**
