@@ -29,14 +29,14 @@ class WordImageService
             . "for a language-learning flashcard{$audienceText}. One clear subject, centered, plain light background, soft colours. "
             . "Absolutely no text, no letters, no numbers, no captions, no watermarks.";
 
-        $response = Http::withToken(env('OPENAI_API_KEY'))
+        $response = Http::withToken(config('services.openai.key'))
             ->timeout(120)
             ->retry(2, 1500, fn ($e) => !($e instanceof \Illuminate\Http\Client\RequestException) || $e->response->serverError())
-            ->post(rtrim(env('OPENAI_API_URL'), '/') . '/images/generations', [
-                'model' => env('OPENAI_IMAGE_MODEL', 'gpt-image-2'),
+            ->post(rtrim(config('services.openai.url'), '/') . '/images/generations', [
+                'model' => config('services.openai.image_model'),
                 'prompt' => $prompt,
                 'size' => '1024x1024',
-                'quality' => env('OPENAI_IMAGE_QUALITY', 'low'),
+                'quality' => config('services.openai.image_quality'),
                 'n' => 1,
             ]);
 

@@ -36,7 +36,7 @@ class DemoController extends Controller
         $mail_body->phone = $request->phone;
         $mail_body->lang = $language->lang_name;
 
-        Mail::to(env('MANAGER_MAIL'))->send(new DemoMail($mail_body));
+        Mail::to(config('mail.manager'))->send(new DemoMail($mail_body));
         return response()->json('success', 200);
     }
 }

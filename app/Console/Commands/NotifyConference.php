@@ -159,7 +159,7 @@ class NotifyConference extends Command
             [
                 [
                     'text' => trans('app.bot.conference.link'),
-                    'url' => env('FRONTEND_URL')."/dashboard/conference/".$uuid
+                    'url' => config('app.frontend_url')."/dashboard/conference/".$uuid
                 ],
             ],
         ];

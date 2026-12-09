@@ -351,9 +351,9 @@ class PaymentController extends Controller
                 return response()->json($new_payment, 200);
             }
             elseif($request->payment_method === 'card'){
-                $apiPublicId = env('TIPTOPPAY_PUBLIC_ID');
-                $apiSecretKey = env('TIPTOPPAY_SECRET_KEY');
-                $apiUrl = env('TIPTOPPAY_API_URL');
+                $apiPublicId = config('services.tiptoppay.public_id');
+                $apiSecretKey = config('services.tiptoppay.secret_key');
+                $apiUrl = config('services.tiptoppay.api_url');
 
                 $response = Http::withBasicAuth($apiPublicId, $apiSecretKey)
                 ->withHeaders([
@@ -458,12 +458,12 @@ class PaymentController extends Controller
             $new_payment->school_id = auth()->user()->school_id;
             $new_payment->save();
 
-            $apiUrl = env('TIPTOPPAY_API_URL');
-            $apiPublicIdMarketplace = env('TIPTOPPAY_PUBLIC_ID_MARKETPLACE');
-            $apiSecretKeyMarketplace = env('TIPTOPPAY_SECRET_KEY_MARKETPLACE');
+            $apiUrl = config('services.tiptoppay.api_url');
+            $apiPublicIdMarketplace = config('services.tiptoppay.public_id_marketplace');
+            $apiSecretKeyMarketplace = config('services.tiptoppay.secret_key_marketplace');
 
             $apiPublicIdSubMerchantOne = $school->tiptop_public_id;
-            $apiPublicIdSubMerchantTwo = env('TIPTOPPAY_SUBMERCHANT_PUBLIC_ID');
+            $apiPublicIdSubMerchantTwo = config('services.tiptoppay.submerchant_public_id');
 
 
             info('TipTop', [
@@ -619,9 +619,9 @@ class PaymentController extends Controller
             $new_payment->conferences_remain = $selectedSubscriptionType->conferences_count;
             $new_payment->save();
 
-            $apiPublicId = env('TIPTOPPAY_PUBLIC_ID');
-            $apiSecretKey = env('TIPTOPPAY_SECRET_KEY');
-            $apiUrl = env('TIPTOPPAY_API_URL');
+            $apiPublicId = config('services.tiptoppay.public_id');
+            $apiSecretKey = config('services.tiptoppay.secret_key');
+            $apiUrl = config('services.tiptoppay.api_url');
 
             $response = Http::withBasicAuth($apiPublicId, $apiSecretKey)
             ->withHeaders([
@@ -656,9 +656,9 @@ class PaymentController extends Controller
 
     public function tiptop_handle3ds(Request $request)
     {
-        $apiPublicId = env('TIPTOPPAY_PUBLIC_ID');
-        $apiSecretKey = env('TIPTOPPAY_SECRET_KEY');
-        $api3dsUrl = env('TIPTOPPAY_API_POST_3DS_URL');
+        $apiPublicId = config('services.tiptoppay.public_id');
+        $apiSecretKey = config('services.tiptoppay.secret_key');
+        $api3dsUrl = config('services.tiptoppay.api_post_3ds_url');
 
         $md = $request->input('MD');
         $paRes = $request->input('PaRes');
@@ -696,9 +696,9 @@ class PaymentController extends Controller
 
     public function tiptop_handle3ds_level(Request $request)
     {
-        $apiPublicId = env('TIPTOPPAY_PUBLIC_ID');
-        $apiSecretKey = env('TIPTOPPAY_SECRET_KEY');
-        $api3dsUrl = env('TIPTOPPAY_API_POST_3DS_URL');
+        $apiPublicId = config('services.tiptoppay.public_id');
+        $apiSecretKey = config('services.tiptoppay.secret_key');
+        $api3dsUrl = config('services.tiptoppay.api_post_3ds_url');
 
         $md = $request->input('MD');
         $paRes = $request->input('PaRes');
@@ -736,10 +736,10 @@ class PaymentController extends Controller
 
     public function tiptop_handle3ds_learner(Request $request)
     {
-        $apiPublicIdMarketplace = env('TIPTOPPAY_PUBLIC_ID_MARKETPLACE');
-        $apiSecretKeyMarketplace = env('TIPTOPPAY_SECRET_KEY_MARKETPLACE');
+        $apiPublicIdMarketplace = config('services.tiptoppay.public_id_marketplace');
+        $apiSecretKeyMarketplace = config('services.tiptoppay.secret_key_marketplace');
 
-        $api3dsUrl = env('TIPTOPPAY_API_POST_3DS_URL');
+        $api3dsUrl = config('services.tiptoppay.api_post_3ds_url');
 
         $md = $request->input('MD');
         $paRes = $request->input('PaRes');

@@ -18,8 +18,8 @@ class TextToSpeechController extends Controller
 
     public function list_voices()
     {
-        $apiKey = env('ELEVENLABS_API_KEY');
-        $apiUrl = env('ELEVENLABS_API_URL');
+        $apiKey = config('services.elevenlabs.key');
+        $apiUrl = config('services.elevenlabs.url');
 
         $response = Http::withHeaders([
             'xi-api-key' => $apiKey,
@@ -37,8 +37,8 @@ class TextToSpeechController extends Controller
 
     public function list_models()
     {
-        $apiKey = env('ELEVENLABS_API_KEY');
-        $apiUrl = env('ELEVENLABS_API_URL');
+        $apiKey = config('services.elevenlabs.key');
+        $apiUrl = config('services.elevenlabs.url');
 
         $response = Http::withHeaders([
             'xi-api-key' => $apiKey,

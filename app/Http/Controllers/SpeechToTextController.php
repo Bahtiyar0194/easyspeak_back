@@ -24,7 +24,7 @@ class SpeechToTextController extends Controller
                 . 'sometimes mixing them. Transcribe exactly what is said, in the original language and script.';
         }
 
-        $response = Http::withToken(env('OPENAI_API_KEY'))
+        $response = Http::withToken(config('services.openai.key'))
             ->timeout(30)
             ->retry(2, 200)
             ->attach(
@@ -32,7 +32,7 @@ class SpeechToTextController extends Controller
                 fopen($file->getPathname(), 'r'),
                 $file->getClientOriginalName()
             )
-            ->post(env('OPENAI_API_URL') . '/audio/transcriptions', $params);
+            ->post(config('services.openai.url') . '/audio/transcriptions', $params);
 
         if ($response->failed()) {
             return response()->json([

@@ -190,7 +190,7 @@ class MaterialController extends Controller
 
                 $response = Http::timeout(30)
                 ->retry(2, 200)
-                ->post(env('GEMINI_API_URL')."/v1beta/models/gemini-3-flash-preview:generateContent?key=" . env('GEMINI_API_KEY'), [
+                ->post(config('services.gemini.url')."/v1beta/models/gemini-3-flash-preview:generateContent?key=" . config('services.gemini.key'), [
                     'system_instruction' => [
                         'parts' => [['text' => $systemPrompt]]
                     ],
@@ -224,10 +224,10 @@ class MaterialController extends Controller
                     'content' => $user_prompt
                 ];
 
-                $response = Http::withToken(env('OPENAI_API_KEY'))
+                $response = Http::withToken(config('services.openai.key'))
                     ->timeout(30)
                     ->retry(2, 200)
-                    ->post(env('OPENAI_API_URL') . '/chat/completions', [
+                    ->post(config('services.openai.url') . '/chat/completions', [
                         'model' => 'gpt-4o', // gpt-5.2 еще не вышла в 2026, вероятно вы имели в виду актуальную версию
                         'messages' => $messages
                     ]);

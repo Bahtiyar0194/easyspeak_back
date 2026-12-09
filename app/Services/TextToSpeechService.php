@@ -44,8 +44,8 @@ class TextToSpeechService
         switch ($service) {
             case 'openai':
 
-                $apiKey = env('OPENAI_API_KEY');
-                $apiUrl = env('OPENAI_API_URL');
+                $apiKey = config('services.openai.key');
+                $apiUrl = config('services.openai.url');
                 
                 $instructions = self::TEACHER_VOICE;
 
@@ -67,8 +67,8 @@ class TextToSpeechService
 
             case 'elevenlabs':
 
-                $apiKey = env('ELEVENLABS_API_KEY');
-                $apiUrl = env('ELEVENLABS_API_URL');
+                $apiKey = config('services.elevenlabs.key');
+                $apiUrl = config('services.elevenlabs.url');
 
                 $payload = [
                     'text' => $text,
@@ -112,8 +112,8 @@ class TextToSpeechService
         switch ($service) {
             case 'openai':
 
-                $apiKey = env('OPENAI_API_KEY');
-                $apiUrl = env('OPENAI_API_URL');
+                $apiKey = config('services.openai.key');
+                $apiUrl = config('services.openai.url');
                 
                 $instructions = self::TEACHER_VOICE;
 
@@ -143,8 +143,8 @@ class TextToSpeechService
 
             case 'elevenlabs':
 
-                $apiKey = env('ELEVENLABS_API_KEY');
-                $apiUrl = env('ELEVENLABS_API_URL');
+                $apiKey = config('services.elevenlabs.key');
+                $apiUrl = config('services.elevenlabs.url');
 
                 $response = $client->request('POST', "{$apiUrl}/v1/text-to-speech/{$voice_id}/stream?output_format=mp3_44100_128", [
                     'headers' => [

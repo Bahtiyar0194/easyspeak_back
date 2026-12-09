@@ -223,10 +223,10 @@ class AiLessonService
     /** Запрос к ИИ с ответом-JSON. Разовые сбои OpenAI (5xx, обрыв) — ещё две попытки */
     protected function askJson(string $system, string $user): array
     {
-        $response = Http::withToken(env('OPENAI_API_KEY'))
+        $response = Http::withToken(config('services.openai.key'))
             ->timeout(120)
             ->retry(3, 1500, fn ($e) => !($e instanceof \Illuminate\Http\Client\RequestException) || $e->response->serverError())
-            ->post(rtrim(env('OPENAI_API_URL'), '/') . '/chat/completions', [
+            ->post(rtrim(config('services.openai.url'), '/') . '/chat/completions', [
                 'model' => 'gpt-4o',
                 'temperature' => 0.7,
                 'response_format' => ['type' => 'json_object'],

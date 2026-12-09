@@ -350,7 +350,7 @@ class TelegramWebhookController extends Controller
                 [
                     [
                         'text' => trans('app.bot.connect_title'),
-                        'url' => env('FRONTEND_URL')."/dashboard/profile?tg_token={$token->token}"
+                        'url' => config('app.frontend_url')."/dashboard/profile?tg_token={$token->token}"
                     ],
                 ],
                 [

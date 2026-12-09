@@ -8,8 +8,8 @@ class VideoThumbnailService
     public function generateThumbnails($fileName, $videoFullPath){
 
         $ffprobe = \FFMpeg\FFProbe::create([
-            'ffmpeg.binaries'  => env('FFMPEG_PATH', '/usr/bin/ffmpeg'),
-            'ffprobe.binaries' => env('FFPROBE_PATH', '/usr/bin/ffprobe'),
+            'ffmpeg.binaries'  => config('services.ffmpeg.ffmpeg'),
+            'ffprobe.binaries' => config('services.ffmpeg.ffprobe'),
         ]);
 
         $basename = pathinfo($fileName, PATHINFO_FILENAME);

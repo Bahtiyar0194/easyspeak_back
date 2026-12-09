@@ -63,7 +63,7 @@ class TranslateController extends Controller
 
     protected function ask(string $system, $text)
     {
-        return Http::withToken(env('OPENAI_API_KEY'))->post(env('OPENAI_API_URL') . '/chat/completions', [
+        return Http::withToken(config('services.openai.key'))->post(config('services.openai.url') . '/chat/completions', [
             'model' => 'gpt-6-astra',
             'messages' => [
                 ['role' => 'system', 'content' => $system],

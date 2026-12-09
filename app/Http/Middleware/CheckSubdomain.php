@@ -145,9 +145,9 @@ class CheckSubdomain
                 }
 
                 $school->tiptoppay = [
-                    'public_id' => env('TIPTOPPAY_PUBLIC_ID'),
-                    'public_id_marketplace' => env('TIPTOPPAY_PUBLIC_ID_MARKETPLACE'),
-                    'checkout_url' => env('TIPTOPPAY_CHECKOUT_URL')
+                    'public_id' => config('services.tiptoppay.public_id'),
+                    'public_id_marketplace' => config('services.tiptoppay.public_id_marketplace'),
+                    'checkout_url' => config('services.tiptoppay.checkout_url')
                 ];
 
                 $school->title_font_class = Font::where('font_id', '=', $school->title_font_id)->first()->font_class . '_title';

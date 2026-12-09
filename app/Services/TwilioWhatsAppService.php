@@ -9,7 +9,7 @@ class TwilioWhatsAppService
 
     public function __construct()
     {
-        $this->twilio = new Client(env('TWILIO_SID'), env('TWILIO_AUTH_TOKEN'));
+        $this->twilio = new Client(config('services.twilio.sid'), config('services.twilio.auth_token'));
     }
 
     public function sendMessage($template_name, $params, $phone, $language = 'ru')
@@ -19,7 +19,7 @@ class TwilioWhatsAppService
 
             return $this->twilio->messages->create(
                 "whatsapp:$to", [
-                    'from' => env('TWILIO_WHATSAPP_NUMBER'),
+                    'from' => config('services.twilio.whatsapp_number'),
                     'template' => $template_name,
                     'templateLanguage' => $language, // Указываем язык шаблона
                     'templateParameters' => $params
