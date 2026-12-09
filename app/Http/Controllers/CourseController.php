@@ -328,13 +328,16 @@ class CourseController extends Controller
             'lessons.sort_num',
             'lessons.lesson_name',
             'lessons.lesson_description',
+            'lessons.is_draft',
+            'lessons.show_status_id',
             'types_of_lessons.lesson_type_slug',
             // Тип урока показывается в шапке, но раньше не отдавался
             'types_of_lessons_lang.lesson_type_name'
         )
         ->first();
 
-        if (!$lesson) {
+        // Черновик и скрытый урок видят только те, кто редактирует курс
+        if (!$lesson || (!$lesson->visibleForLearners() && !$this->courseService->canEditSection($lesson->section_id))) {
             return response()->json(['error' => 'Lesson not found'], 404);
         }
 
@@ -472,6 +475,108 @@ class CourseController extends Controller
         return response()->json($new_lesson, 200);
     }
     
+    /** Опубликовать урок-черновик: он появляется у учеников и в расписании */
+    public function publish_lesson(Request $request)
+    {
+        $lesson = Lesson::findOrFail($request->lesson_id);
+        $lesson->is_draft = false;
+        $lesson->save();
+
+        return response()->json(['is_draft' => false], 200);
+    }
+
+    /** Изменить урок: название, описание, тип, черновик, видимость для учеников */
+    public function update_lesson(Request $request)
+    {
+        $validator = Validator::make($request->all(), [
+            'lesson_name' => 'required|string|between:2,100',
+            'lesson_description' => 'required|string|between:2,100',
+            'lesson_type_id' => 'required|exists:types_of_lessons,lesson_type_id',
+            'is_draft' => 'required|boolean',
+            'is_hidden' => 'required|boolean',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json($validator->errors(), 422);
+        }
+
+        $lesson = Lesson::findOrFail($request->lesson_id);
+        $wasVisible = $lesson->visibleForLearners();
+        $lesson->lesson_name = $request->lesson_name;
+        $lesson->lesson_description = $request->lesson_description;
+        $lesson->lesson_type_id = $request->lesson_type_id;
+        $lesson->is_draft = filter_var($request->is_draft, FILTER_VALIDATE_BOOLEAN);
+        $lesson->show_status_id = filter_var($request->is_hidden, FILTER_VALIDATE_BOOLEAN) ? Lesson::HIDE : Lesson::SHOW;
+
+        // Урок пропал у учеников / вернулся — правим готовое расписание групп
+        $scheduleGroups = DB::transaction(function () use ($lesson, $wasVisible) {
+            $lesson->save();
+            $conferences = app(\App\Services\ConferenceService::class);
+            $isVisible = $lesson->visibleForLearners();
+
+            if ($wasVisible && !$isVisible) {
+                return $conferences->removeLessonFromSchedules($lesson->lesson_id);
+            }
+            if (!$wasVisible && $isVisible) {
+                return $conferences->insertLessonIntoSchedules($lesson->lesson_id);
+            }
+
+            return 0;
+        });
+
+        return response()->json(['lesson' => $lesson, 'schedule_groups' => $scheduleGroups], 200);
+    }
+
+    /**
+     * Удалить урок — только владелец школы (суперадмин — уроки курсов платформы).
+     * Если по уроку уже были занятия или есть результаты учеников, удалять
+     * нельзя: каскад снёс бы их историю — такой урок лучше скрыть. Будущие
+     * занятия не мешают: урок убирается из расписания групп, как при скрытии
+     */
+    public function delete_lesson(Request $request)
+    {
+        $user = auth()->user();
+        $lesson = Lesson::findOrFail($request->lesson_id);
+        $schoolId = DB::table('course_sections')
+            ->join('course_levels', 'course_levels.level_id', '=', 'course_sections.level_id')
+            ->join('courses', 'courses.course_id', '=', 'course_levels.course_id')
+            ->where('course_sections.section_id', $lesson->section_id)
+            ->value('courses.school_id');
+
+        $allowed = $schoolId
+            ? $user->hasRole(['school_owner']) && (int) $user->school_id === (int) $schoolId
+            : $user->hasRole(['super_admin']);
+
+        if (!$allowed) {
+            return response()->json(['message' => 'Access denied'], 403);
+        }
+
+        $id = $lesson->lesson_id;
+        $hasLearners = DB::table('lesson_progress')->where('lesson_id', $id)->exists()
+            || DB::table('bought_lessons')->where('lesson_id', $id)->exists()
+            || DB::table('conferences')->where('lesson_id', $id)
+                ->where(fn ($q) => $q->where('start_time', '<=', now())->orWhere('participated', '>', 0))
+                ->exists()
+            || DB::table('user_quiz_result')->where('lesson_id', $id)->exists()
+            || DB::table('completed_tasks')
+                ->join('tasks', 'tasks.task_id', '=', 'completed_tasks.task_id')
+                ->where('tasks.lesson_id', $id)
+                ->exists();
+
+        if ($hasLearners) {
+            return response()->json(['reason' => 'has_learners'], 409);
+        }
+
+        $scheduleGroups = DB::transaction(function () use ($lesson) {
+            $groups = app(\App\Services\ConferenceService::class)->removeLessonFromSchedules($lesson->lesson_id);
+            $lesson->delete();
+
+            return $groups;
+        });
+
+        return response()->json(['schedule_groups' => $scheduleGroups], 200);
+    }
+
     public function add_material(Request $request)
     {
         $material_type = MaterialType::where('material_type_slug', '=', $request->material_type_slug)

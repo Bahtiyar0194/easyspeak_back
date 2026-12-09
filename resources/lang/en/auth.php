@@ -33,4 +33,6 @@ return [
     'invite_invalid' => 'The invitation is no longer valid: the link was turned off or renewed. Ask the school for a new one.',
     'invite_not_learner' => 'Only a learner can join a group by link.',
     'invite_other_group' => 'You already study this level in the group ":group".',
+    'ai_lesson_plan_failed' => 'AI could not build the lesson plan. Try again or change the topic.',
+    'ai_lesson_failed' => 'Could not create the lesson. Try again: the part already created stays in the lesson draft.',
 ];

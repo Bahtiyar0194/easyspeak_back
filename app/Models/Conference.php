@@ -16,6 +16,7 @@ class Conference extends Model
         'group_id',
         'lesson_id',
         'forced',
+        'moved',
         'operator_id',
         'mentor_id',
         'start_time',

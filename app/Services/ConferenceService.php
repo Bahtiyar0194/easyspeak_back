@@ -427,6 +427,205 @@ class ConferenceService
     }
 
 
+    // ===== Урок скрыли / вернули: правка готового расписания групп =====
+    // Расписание группы — заранее созданные плановые занятия (forced = 0).
+    // Даты занятий не меняются: уроки сдвигаются по ним, как в очереди.
+    // Прошедшие и запущенные вручную (forced = 1) занятия не трогаются.
+
+    /** Будущие плановые занятия группы по времени */
+    protected function futurePlannedConferences($groupId)
+    {
+        return Conference::where('group_id', $groupId)
+            ->where('forced', 0)
+            ->where('start_time', '>', Carbon::now()->format('Y-m-d H:i:s'))
+            ->orderBy('start_time')
+            ->orderBy('conference_id')
+            ->lockForUpdate()
+            ->get()
+            ->values();
+    }
+
+    /** Перенести занятие на время другого (слота); уведомления — заново */
+    protected function moveToSlot(Conference $conference, array $slot): void
+    {
+        if ($this->timeOf($conference->start_time) === $slot['start_time']) {
+            return;
+        }
+        $conference->start_time = $slot['start_time'];
+        $conference->end_time = $slot['end_time'];
+        $conference->moved = $slot['moved'];
+        $conference->notification_sent_day_before = 0;
+        $conference->notification_sent_hour_before = 0;
+        $conference->notification_sent = 0;
+        $conference->save();
+    }
+
+    /** Время занятия строкой (start_time в модели — Carbon) */
+    protected function timeOf($value): string
+    {
+        return Carbon::parse($value)->format('Y-m-d H:i:s');
+    }
+
+    protected function slotOf(Conference $conference): array
+    {
+        return [
+            'start_time' => $this->timeOf($conference->start_time),
+            'end_time' => $this->timeOf($conference->end_time),
+            'moved' => $conference->moved,
+        ];
+    }
+
+    /**
+     * Следующее время после последнего занятия — по дням недели и часам
+     * будущих занятий группы (так же их определяет форма группы)
+     */
+    protected function nextSlotAfter($conferences): array
+    {
+        $days = [];
+        $source = $conferences->where('moved', 0)->isNotEmpty() ? $conferences->where('moved', 0) : $conferences;
+        foreach ($source as $c) {
+            $date = Carbon::parse($c->start_time);
+            $days[$date->dayOfWeekIso] = $days[$date->dayOfWeekIso] ?? $date->format('H:i');
+        }
+        $selectedDays = collect($days)->map(fn ($time, $id) => ['id' => $id, 'start_time' => $time, 'selected' => true])->values()->all();
+
+        $start = getNextDate(Carbon::parse($conferences->last()->start_time), $selectedDays);
+
+        return [
+            'start_time' => $start->format('Y-m-d H:i:s'),
+            'end_time' => $start->copy()->addMinutes(config('app.conference_minute'))->format('Y-m-d H:i:s'),
+            'moved' => 0,
+        ];
+    }
+
+    /**
+     * Урок скрыли, отправили в черновик или удаляют: убираем его из будущих
+     * занятий групп, следующие уроки встают на освободившееся время.
+     * Возвращает, сколько групп затронуто
+     */
+    public function removeLessonFromSchedules(int $lessonId): int
+    {
+        $groupIds = Conference::where('lesson_id', $lessonId)
+            ->where('forced', 0)
+            ->where('start_time', '>', Carbon::now()->format('Y-m-d H:i:s'))
+            ->distinct()
+            ->pluck('group_id');
+
+        foreach ($groupIds as $groupId) {
+            DB::transaction(function () use ($groupId, $lessonId) {
+                $rows = $this->futurePlannedConferences($groupId);
+                $pos = $rows->search(fn ($c) => (int) $c->lesson_id === $lessonId);
+                if ($pos === false) {
+                    return;
+                }
+
+                $slots = $rows->map(fn ($c) => $this->slotOf($c))->all();
+                for ($i = $pos + 1; $i < $rows->count(); $i++) {
+                    $this->moveToSlot($rows[$i], $slots[$i - 1]);
+                }
+                $rows[$pos]->delete();
+            });
+        }
+
+        return $groupIds->count();
+    }
+
+    /**
+     * Урок снова виден ученикам: ставим его в расписание групп уровня на его
+     * место по порядку уроков, если группа до него ещё не дошла. Следующие
+     * уроки сдвигаются на одно занятие, последнему — новое время по дням
+     * группы. Возвращает, сколько групп затронуто
+     */
+    public function insertLessonIntoSchedules(int $lessonId): int
+    {
+        $lesson = Lesson::leftJoin('types_of_lessons', 'lessons.lesson_type_id', '=', 'types_of_lessons.lesson_type_id')
+            ->join('course_sections', 'lessons.section_id', '=', 'course_sections.section_id')
+            ->where('lessons.lesson_id', $lessonId)
+            ->first(['lessons.lesson_id', 'course_sections.level_id', 'types_of_lessons.lesson_type_slug']);
+        if (!$lesson) {
+            return 0;
+        }
+
+        $sequence = $this->courseService->levelLessonSequence($lesson->level_id)
+            ->pluck('lesson_id')->map(fn ($id) => (int) $id)->values()->all();
+        $lessonIndex = array_search($lessonId, $sequence, true);
+        if ($lessonIndex === false) {
+            return 0;
+        }
+        $indexOf = fn ($id) => ($i = array_search((int) $id, $sequence, true)) === false ? -1 : $i;
+        $now = Carbon::now()->format('Y-m-d H:i:s');
+        $operatorId = auth()->user()->user_id ?? null;
+        $changed = 0;
+
+        $groups = Group::where('level_id', $lesson->level_id)
+            ->whereExists(function ($q) use ($now) {
+                $q->select(DB::raw(1))->from('conferences')
+                    ->whereColumn('conferences.group_id', 'groups.group_id')
+                    ->where('conferences.forced', 0)
+                    ->where('conferences.start_time', '>', $now);
+            })
+            ->get();
+
+        foreach ($groups as $group) {
+            // Группа проводит с учителем только такие уроки
+            if (!$group->all_lessons_is_conference && !in_array($lesson->lesson_type_slug, ['conference', 'file_test'], true)) {
+                continue;
+            }
+            // Урок раньше стартового урока группы
+            if (!in_array($lessonId, $this->courseService->levelLessonIdsFrom($lesson->level_id, $group->start_lesson_id), true)) {
+                continue;
+            }
+
+            $done = DB::transaction(function () use ($group, $lessonId, $lessonIndex, $indexOf, $now, $operatorId) {
+                if (Conference::where('group_id', $group->group_id)->where('lesson_id', $lessonId)->exists()) {
+                    return false;
+                }
+                // Группа уже прошла уроки после этого — назад не возвращаемся
+                $passedMax = Conference::where('group_id', $group->group_id)
+                    ->where('start_time', '<=', $now)
+                    ->pluck('lesson_id')
+                    ->map($indexOf)
+                    ->max();
+                if ($passedMax !== null && $passedMax > $lessonIndex) {
+                    return false;
+                }
+
+                $rows = $this->futurePlannedConferences($group->group_id);
+                if ($rows->isEmpty()) {
+                    return false;
+                }
+
+                $slots = $rows->map(fn ($c) => $this->slotOf($c))->all();
+                $slots[] = $this->nextSlotAfter($rows);
+                $pos = $rows->search(fn ($c) => $indexOf($c->lesson_id) > $lessonIndex);
+                $pos = $pos === false ? $rows->count() : $pos;
+
+                // С конца, чтобы занятия не «наезжали» друг на друга
+                for ($i = $rows->count() - 1; $i >= $pos; $i--) {
+                    $this->moveToSlot($rows[$i], $slots[$i + 1]);
+                }
+
+                Conference::create([
+                    'uuid'        => str_replace('-', '', (string) Str::uuid()),
+                    'group_id'    => $group->group_id,
+                    'lesson_id'   => $lessonId,
+                    'forced'      => 0,
+                    'moved'       => $slots[$pos]['moved'],
+                    'operator_id' => $operatorId,
+                    'mentor_id'   => $group->mentor_id,
+                    'start_time'  => $slots[$pos]['start_time'],
+                    'end_time'    => $slots[$pos]['end_time'],
+                ]);
+
+                return true;
+            });
+
+            $changed += $done ? 1 : 0;
+        }
+
+        return $changed;
+    }
+
     /**
      * Генерирует массив Carbon дат для каждого урока курса.
      */
@@ -457,9 +656,11 @@ class ConferenceService
             }
         }
 
+        // Черновики и скрытые уроки в расписание не попадают
         $lessonsQuery = Lesson::leftJoin('types_of_lessons', 'lessons.lesson_type_id', '=', 'types_of_lessons.lesson_type_id')
             ->join('course_sections', 'lessons.section_id', '=', 'course_sections.section_id')
-            ->where('course_sections.level_id', '=', $levelId);
+            ->where('course_sections.level_id', '=', $levelId)
+            ->forLearners();
 
         if ((int)$all_lessons_is_conference === 0) {
             $lessonsQuery->whereIn('types_of_lessons.lesson_type_slug', ['conference', 'file_test']);

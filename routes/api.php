@@ -255,6 +255,19 @@ Route::group([
         });
     });
 
+    // Урок с ИИ: бриф → план → создание черновика (AiLessonController).
+    // Отдельная группа: под courses/ адреса перехватывал маршрут
+    // courses/{course_slug}/{level_slug}/{section_id}
+    Route::group([
+        'prefix' => 'ai_lesson',
+        'middleware' => ['auth:sanctum'],
+    ], function ($router) {
+        Route::get('/options/{section_id}', [\App\Http\Controllers\AiLessonController::class, 'options'])->middleware('course_access:edit');
+        Route::post('/plan/{section_id}', [\App\Http\Controllers\AiLessonController::class, 'plan'])->middleware('course_access:edit')->middleware('throttle:10,1');
+        Route::post('/generate/{section_id}', [\App\Http\Controllers\AiLessonController::class, 'generate'])->middleware('course_access:edit')->middleware('throttle:5,1');
+        Route::get('/status/{uuid}', [\App\Http\Controllers\AiLessonController::class, 'status']);
+    });
+
     Route::group([
         'prefix' => 'courses'
     ], function ($router) {
@@ -295,6 +308,10 @@ Route::group([
             Route::post('/{course_slug}/{level_slug}/add_section', [CourseController::class, 'add_section'])->middleware('check_roles:15')->middleware('course_access:edit');
             Route::post('/{course_slug}/{level_slug}/{section_id}/add_lesson', [CourseController::class, 'add_lesson'])->middleware('check_roles:7')->middleware('course_access:edit');
             Route::post('/add_material/{lesson_id}', [CourseController::class, 'add_material'])->middleware('check_roles:17')->middleware('course_access:edit');
+            Route::post('/publish_lesson/{lesson_id}', [CourseController::class, 'publish_lesson'])->middleware('check_roles:7')->middleware('course_access:edit');
+            Route::post('/update_lesson/{lesson_id}', [CourseController::class, 'update_lesson'])->middleware('check_roles:7')->middleware('course_access:edit');
+            Route::post('/delete_lesson/{lesson_id}', [CourseController::class, 'delete_lesson'])->middleware('course_access:edit');
+
             Route::post('/edit_material/{lesson_id}/{lesson_material_id}', [CourseController::class, 'edit_material'])->middleware('check_roles:24')->middleware('course_access:edit');
             Route::post('/order_materials/{lesson_id}', [CourseController::class, 'order_materials'])->middleware('check_roles:20')->middleware('course_access:edit');
             Route::post('/delete_material/{lesson_id}/{lesson_material_id}', [CourseController::class, 'delete_material'])->middleware('check_roles:23')->middleware('course_access:edit');

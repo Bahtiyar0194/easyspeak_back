@@ -1,0 +1,215 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Jobs\GenerateAiLessonJob;
+use App\Models\AiLessonGeneration;
+use App\Services\AiLessonService;
+use App\Services\CourseLanguage;
+use App\Services\CourseService;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
+
+/**
+ * Урок с ИИ: бриф → план (методист правит) → создание черновика в фоне.
+ * Доступно владельцу школы и методисту (и суперадмину — для курсов
+ * платформы), только для курсов, которые пользователь может редактировать
+ */
+class AiLessonController extends Controller
+{
+    protected $service;
+
+    public function __construct(AiLessonService $service)
+    {
+        $this->service = $service;
+    }
+
+    protected function locale(Request $request): string
+    {
+        return $request->header('Accept-Language') === 'kk' ? 'kk' : 'ru';
+    }
+
+    /** Может ли пользователь создавать уроки с ИИ в этом разделе */
+    protected function allowed($sectionId): bool
+    {
+        $user = auth()->user();
+
+        return $user->hasRole(['school_owner', 'methodist', 'super_admin'])
+            && app(CourseService::class)->canEditSection($sectionId);
+    }
+
+    protected function sectionLanguage($sectionId): array
+    {
+        $courseId = DB::table('course_sections')
+            ->join('course_levels', 'course_levels.level_id', '=', 'course_sections.level_id')
+            ->where('course_sections.section_id', $sectionId)
+            ->value('course_levels.course_id');
+
+        return app(CourseLanguage::class)->forCourse($courseId);
+    }
+
+    /** Варианты для брифа: язык курса, типы уроков и заданий */
+    public function options(Request $request)
+    {
+        if (!$this->allowed($request->section_id)) {
+            return response()->json(['message' => 'Access denied'], 403);
+        }
+
+        $locale = $this->locale($request);
+        $langId = DB::table('languages')->where('lang_tag', $locale)->value('lang_id');
+        $language = $this->sectionLanguage($request->section_id);
+        $available = $this->service->availableTaskTypes($language);
+
+        $taskNames = DB::table('types_of_tasks')
+            ->join('types_of_tasks_lang', 'types_of_tasks_lang.task_type_id', '=', 'types_of_tasks.task_type_id')
+            ->where('types_of_tasks_lang.lang_id', $langId)
+            ->pluck('types_of_tasks_lang.task_type_name', 'types_of_tasks.task_type_slug');
+
+        $lessonTypes = DB::table('types_of_lessons')
+            ->join('types_of_lessons_lang', 'types_of_lessons_lang.lesson_type_id', '=', 'types_of_lessons.lesson_type_id')
+            ->where('types_of_lessons_lang.lang_id', $langId)
+            ->orderBy('types_of_lessons.lesson_type_id')
+            ->get(['types_of_lessons.lesson_type_id', 'types_of_lessons.lesson_type_slug', 'types_of_lessons_lang.lesson_type_name']);
+
+        return response()->json([
+            'language' => ['code' => $language['code'], 'name' => $language[$locale] ?? $language['code']],
+            'task_types' => collect(array_keys(AiLessonService::TASK_TYPES))->map(fn ($slug) => [
+                'slug' => $slug,
+                'name' => $taskNames[$slug] ?? $slug,
+                'available' => in_array($slug, $available, true),
+            ])->values(),
+            'lesson_types' => $lessonTypes,
+            'cefr' => AiLessonService::CEFR,
+            'ages' => AiLessonService::AGES,
+            'minutes' => AiLessonService::MINUTES,
+        ], 200);
+    }
+
+    protected function validateBrief(Request $request, bool $needVoice)
+    {
+        $language = $this->sectionLanguage($request->section_id);
+        $available = $this->service->availableTaskTypes($language);
+
+        $rules = [
+            'topic' => 'required|string|between:3,150',
+            'goal' => 'nullable|string|max:300',
+            'cefr' => 'required|in:' . implode(',', AiLessonService::CEFR),
+            'age' => 'required|in:' . implode(',', AiLessonService::AGES),
+            'minutes' => 'required|in:' . implode(',', AiLessonService::MINUTES),
+            'lesson_type_id' => 'required|exists:types_of_lessons,lesson_type_id',
+            'task_types' => 'required|array|min:1',
+            'task_types.*' => 'in:' . implode(',', $available),
+        ];
+        if ($needVoice) {
+            $rules['voice_id'] = 'required|string|max:64';
+        }
+
+        $validator = Validator::make($request->input('brief', []), $rules);
+
+        return [$validator, $language];
+    }
+
+    protected function briefData(Request $request, bool $withVoice): array
+    {
+        $b = $request->input('brief', []);
+        $brief = [
+            'topic' => trim($b['topic']),
+            'goal' => isset($b['goal']) ? trim($b['goal']) : null,
+            'cefr' => $b['cefr'],
+            'age' => $b['age'],
+            'minutes' => (int) $b['minutes'],
+            'lesson_type_id' => (int) $b['lesson_type_id'],
+            // Порядок заданий — как в списке типов
+            'task_types' => array_values(array_intersect(array_keys(AiLessonService::TASK_TYPES), $b['task_types'])),
+            'locale' => $this->locale($request),
+        ];
+        if ($withVoice) {
+            $brief['voice_id'] = $b['voice_id'];
+        }
+
+        return $brief;
+    }
+
+    /** План урока от ИИ. Ничего не сохраняется */
+    public function plan(Request $request)
+    {
+        if (!$this->allowed($request->section_id)) {
+            return response()->json(['message' => 'Access denied'], 403);
+        }
+
+        [$validator, $language] = $this->validateBrief($request, false);
+        if ($validator->fails()) {
+            return response()->json($validator->errors(), 422);
+        }
+
+        @set_time_limit(180);
+
+        try {
+            $plan = $this->service->plan($this->briefData($request, false), $language);
+        } catch (\Throwable $e) {
+            \Log::warning('AI lesson plan failed: ' . $e->getMessage());
+            return response()->json(['message' => trans('auth.ai_lesson_plan_failed')], 502);
+        }
+
+        return response()->json(['plan' => $plan], 200);
+    }
+
+    /** Создать урок по утверждённому (поправленному) плану — в фоне */
+    public function generate(Request $request)
+    {
+        if (!$this->allowed($request->section_id)) {
+            return response()->json(['message' => 'Access denied'], 403);
+        }
+
+        [$validator] = $this->validateBrief($request, true);
+        if ($validator->fails()) {
+            return response()->json($validator->errors(), 422);
+        }
+
+        $brief = $this->briefData($request, true);
+        [$plan, $taskErrors] = $this->service->normalize((array) $request->input('plan', []), $brief['task_types']);
+        $missing = $this->service->missingRequired($plan);
+
+        if ($missing) {
+            return response()->json(['missing' => $missing, 'task_errors' => $taskErrors], 422);
+        }
+
+        $generation = new AiLessonGeneration();
+        $generation->uuid = (string) Str::uuid();
+        $generation->section_id = $request->section_id;
+        $generation->user_id = auth()->user()->user_id;
+        $generation->brief = $brief;
+        $generation->plan = $plan;
+        $generation->total = $this->service->stepsTotal($plan);
+        $generation->save();
+
+        GenerateAiLessonJob::dispatchAfterResponse($generation->generation_id);
+
+        return response()->json(['uuid' => $generation->uuid, 'total' => $generation->total], 200);
+    }
+
+    /** Ход создания — фронт опрашивает, пока не done / failed */
+    public function status(Request $request)
+    {
+        $generation = AiLessonGeneration::where('uuid', $request->uuid)
+            ->where('user_id', auth()->user()->user_id)
+            ->first();
+
+        if (!$generation) {
+            return response()->json(['message' => 'Not found'], 404);
+        }
+
+        return response()->json([
+            'status' => $generation->status,
+            'progress' => $generation->progress,
+            'total' => $generation->total,
+            'step' => $generation->step,
+            'lesson_id' => $generation->lesson_id,
+            'error' => $generation->status === 'failed' ? trans('auth.ai_lesson_failed') : null,
+            // Урок создан, но эти задания пропущены
+            'skipped' => $generation->status === 'done' ? (json_decode($generation->error ?? '[]', true) ?: []) : [],
+        ], 200);
+    }
+}

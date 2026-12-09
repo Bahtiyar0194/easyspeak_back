@@ -1154,6 +1154,7 @@ class GroupController extends Controller
         $lessons = Lesson::join('course_sections', 'lessons.section_id', '=', 'course_sections.section_id')
             ->leftJoin('types_of_lessons', 'lessons.lesson_type_id', '=', 'types_of_lessons.lesson_type_id')
             ->where('course_sections.level_id', $request->level_id)
+            ->forLearners()
             ->orderBy('course_sections.sort_num', 'asc')
             ->orderBy('lessons.sort_num', 'asc')
             ->get([
@@ -1182,6 +1183,7 @@ class GroupController extends Controller
             $inLevel = Lesson::join('course_sections', 'lessons.section_id', '=', 'course_sections.section_id')
                 ->where('lessons.lesson_id', $value)
                 ->where('course_sections.level_id', $levelId)
+                ->forLearners()
                 ->exists();
             if (!$inLevel) {
                 $fail(trans('validation.exists'));

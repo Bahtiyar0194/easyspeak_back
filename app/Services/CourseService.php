@@ -432,12 +432,17 @@ class CourseService
         return null;
     }
 
-    /** Все уроки уровня по порядку: раздел за разделом, урок за уроком */
+    /**
+     * Все уроки уровня по порядку: раздел за разделом, урок за уроком.
+     * Черновики не входят: по этой последовательности строится расписание
+     * групп, открываются уроки и считается прогресс
+     */
     public function levelLessonSequence($level_id)
     {
         return Lesson::leftJoin('course_sections', 'lessons.section_id', '=', 'course_sections.section_id')
             ->leftJoin('types_of_lessons', 'lessons.lesson_type_id', '=', 'types_of_lessons.lesson_type_id')
             ->where('course_sections.level_id', '=', $level_id)
+            ->forLearners()
             ->select(
                 'lessons.lesson_id',
                 'lessons.section_id',
@@ -541,6 +546,7 @@ class CourseService
     {
         $lessons = Lesson::leftJoin('course_sections', 'lessons.section_id', '=', 'course_sections.section_id')
             ->where('course_sections.level_id', '=', $level_id)
+            ->forLearners()
             ->select('lessons.lesson_id', 'lessons.section_id')
             ->get();
 
@@ -568,16 +574,24 @@ class CourseService
         return $total / $sectionIds->count();
     }
 
+    /**
+     * Уроки раздела. Черновики и скрытые — только тем, кто может редактировать
+     * курс (их видит методист, ученики и учителя — нет)
+     */
     public function getLessons($section_id, $language_id){
         $lessons = Lesson::leftJoin('types_of_lessons', 'lessons.lesson_type_id', '=', 'types_of_lessons.lesson_type_id')
         ->leftJoin('types_of_lessons_lang', 'types_of_lessons.lesson_type_id', '=', 'types_of_lessons_lang.lesson_type_id')
         ->where('lessons.section_id', '=', $section_id)
         ->where('types_of_lessons_lang.lang_id', '=', $language_id)
+        ->when(!$this->canEditSection($section_id), fn ($q) => $q->forLearners())
         ->select(
             'lessons.lesson_id',
             'lessons.section_id',
             'lessons.sort_num',
             'lessons.lesson_name',
+            'lessons.lesson_description',
+            'lessons.is_draft',
+            'lessons.show_status_id',
             'types_of_lessons.lesson_type_id',
             'types_of_lessons.lesson_type_slug',
             'types_of_lessons_lang.lesson_type_name'
@@ -586,7 +600,43 @@ class CourseService
         ->orderBy('lessons.sort_num', 'asc')
         ->get();
 
+        // Редактору: в будущем расписании скольких групп стоит урок —
+        // окно настроек урока предупреждает, что расписание пересчитается
+        if ($this->canEditSection($section_id) && $lessons->isNotEmpty()) {
+            $scheduled = DB::table('conferences')
+                ->whereIn('lesson_id', $lessons->pluck('lesson_id'))
+                ->where('forced', 0)
+                ->where('start_time', '>', now())
+                ->groupBy('lesson_id')
+                ->select('lesson_id', DB::raw('count(distinct group_id) as groups_count'))
+                ->pluck('groups_count', 'lesson_id');
+
+            $lessons->each(function ($lesson) use ($scheduled) {
+                $lesson->scheduled_groups = (int) ($scheduled[$lesson->lesson_id] ?? 0);
+            });
+        }
+
         return $lessons;
+    }
+
+    /** Может ли текущий пользователь редактировать курс раздела (запоминается на запрос) */
+    protected $canEditSections = [];
+
+    public function canEditSection($section_id): bool
+    {
+        if (!array_key_exists($section_id, $this->canEditSections)) {
+            $courseId = DB::table('course_sections')
+                ->join('course_levels', 'course_levels.level_id', '=', 'course_sections.level_id')
+                ->where('course_sections.section_id', $section_id)
+                ->value('course_levels.course_id');
+            $course = $courseId ? Course::find($courseId) : null;
+            $user = auth('sanctum')->user();
+
+            $this->canEditSections[$section_id] = $course && $user
+                && app(\App\Services\CourseAccess::class)->canEdit($user, $course);
+        }
+
+        return $this->canEditSections[$section_id];
     }
 
     public function getLessonMaterials($lesson_id, $language){
