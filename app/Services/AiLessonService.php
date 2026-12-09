@@ -34,7 +34,7 @@ use Illuminate\Support\Str;
  */
 class AiLessonService
 {
-    // Типы заданий, которые ИИ умеет собирать (первый этап: без картинок)
+    // Типы заданий, которые ИИ умеет собирать (без картинок и файлов)
     const TASK_TYPES = [
         'learning_words' => \App\Tasks\LearningWordsTaskHandler::class,
         'form_a_word_out_of_the_letters' => \App\Tasks\FormWordOutOfTheLettersTaskHandler::class,
@@ -42,7 +42,16 @@ class AiLessonService
         'form_a_sentence_out_of_the_words' => \App\Tasks\FormSentenceOutOfTheWordsTaskHandler::class,
         'right_or_wrong' => \App\Tasks\RightOrWrongTaskHandler::class,
         'choose_the_right_answer' => \App\Tasks\ChooseTheRightAnswerTaskHandler::class,
+        'fill_in_the_blanks_in_the_sentence' => \App\Tasks\FillInTheBlanksInTheSentenceTaskHandler::class,
+        'find_an_extra_word' => \App\Tasks\FindAnExtraWordTaskHandler::class,
+        'answer_the_questions' => \App\Tasks\AnswerTheQuestionsTaskHandler::class,
+        'pronunciation_check' => \App\Tasks\PronunciationCheckTaskHandler::class,
+        // Только с картинками к словам (галочка в брифе)
+        'match_words_by_pictures' => \App\Tasks\MatchWordsByPicturesTaskHandler::class,
     ];
+
+    // Типы, которым нужны картинки к словам
+    const IMAGE_TASKS = ['match_words_by_pictures'];
 
     const CEFR = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
     const AGES = ['6-9', '10-13', '14-17', 'adult'];
@@ -129,6 +138,85 @@ class AiLessonService
 
         [$plan] = $this->normalize($plan, $types);
 
+        return $this->fillMissingTitles($plan, $language);
+    }
+
+    /**
+     * ИИ иногда пропускает поля: название задания (на изучаемом языке, ru, kk)
+     * или перевод слова / фразы. Дописываем только пустые — одним коротким запросом
+     */
+    public function fillMissingTitles(array $plan, array $language): array
+    {
+        $need = [];
+        $refs = [];
+        $add = function (string $id, array $item, array $ref) use (&$need, &$refs) {
+            $need[] = ['id' => $id] + $item;
+            $refs[$id] = $ref;
+        };
+        $empty = fn ($v) => trim((string) $v) === '';
+
+        foreach ($plan['words'] as $i => $w) {
+            if ($empty($w['ru']) || $empty($w['kk'])) {
+                $add("w$i", ['kind' => 'word', 'text' => $w['word'], 'ru' => $w['ru'], 'kk' => $w['kk']], ['words', $i]);
+            }
+        }
+        foreach ($plan['phrases'] as $i => $p) {
+            if ($empty($p['ru']) || $empty($p['kk'])) {
+                $add("p$i", ['kind' => 'phrase', 'text' => $p['phrase'], 'ru' => $p['ru'], 'kk' => $p['kk']], ['phrases', $i]);
+            }
+        }
+        foreach ($plan['tasks'] as $i => $t) {
+            if ($empty($t['title']) || $empty($t['title_ru']) || $empty($t['title_kk'])) {
+                $add("t$i", ['kind' => 'task', 'type' => $t['type'], 'title' => $t['title'], 'title_ru' => $t['title_ru'], 'title_kk' => $t['title_kk']], ['tasks', $i]);
+            }
+            foreach ($t['sections'] ?? [] as $si => $sec) {
+                foreach ($sec['words'] as $wi => $w) {
+                    if ($empty($w['ru']) || $empty($w['kk'])) {
+                        $add("s{$i}_{$si}_{$wi}", ['kind' => 'word', 'text' => $w['word'], 'ru' => $w['ru'], 'kk' => $w['kk']], ['tasks', $i, 'sections', $si, 'words', $wi]);
+                    }
+                }
+                if ($empty($sec['extra']['ru']) || $empty($sec['extra']['kk'])) {
+                    $add("e{$i}_{$si}", ['kind' => 'word', 'text' => $sec['extra']['word'], 'ru' => $sec['extra']['ru'], 'kk' => $sec['extra']['kk']], ['tasks', $i, 'sections', $si, 'extra']);
+                }
+            }
+        }
+        if (!$need) {
+            return $plan;
+        }
+
+        $target = $language['en'] ?? 'English';
+        try {
+            $answer = $this->askJson(
+                "You complete a {$target} lesson \"{$plan['lesson_name']}\" for a language school in Kazakhstan. "
+                . "Fill in ONLY the empty fields of the items. For words and phrases: \"ru\" is the Russian translation, \"kk\" the Kazakh translation. "
+                . "For tasks: \"title\" is a short heading in {$target}, \"title_ru\" / \"title_kk\" a short lively instruction in Russian / Kazakh (max 60 chars), without answers. "
+                . "Keep non-empty fields unchanged.",
+                "Items:\n" . json_encode($need, JSON_UNESCAPED_UNICODE)
+                . "\nReturn JSON: {\"items\": [{\"id\": \"...\", <the filled fields>}]}"
+            );
+        } catch (\Throwable $e) {
+            \Log::warning('AI plan fields fill failed: ' . $e->getMessage());
+            return $plan;
+        }
+
+        foreach ((array) ($answer['items'] ?? []) as $fix) {
+            $ref = $refs[$fix['id'] ?? ''] ?? null;
+            if (!$ref) {
+                continue;
+            }
+            $node = &$plan;
+            foreach ($ref as $key) {
+                $node = &$node[$key];
+            }
+            foreach (['ru', 'kk', 'title', 'title_ru', 'title_kk'] as $field) {
+                $value = mb_substr(trim((string) ($fix[$field] ?? '')), 0, in_array($field, ['ru', 'kk'], true) ? 500 : 150);
+                if (array_key_exists($field, $node) && $empty($node[$field]) && $value !== '') {
+                    $node[$field] = $value;
+                }
+            }
+            unset($node);
+        }
+
         return $plan;
     }
 
@@ -165,9 +253,9 @@ class AiLessonService
     // зависят: новые слова — новые задания на слова, новый текст — новые
     // вопросы и утверждения по нему
     const BLOCK_TASKS = [
-        'material' => ['right_or_wrong', 'choose_the_right_answer'],
-        'words' => ['learning_words', 'form_a_word_out_of_the_letters', 'insert_the_missing_letters_in_the_word'],
-        'phrases' => ['form_a_sentence_out_of_the_words'],
+        'material' => ['right_or_wrong', 'choose_the_right_answer', 'answer_the_questions'],
+        'words' => ['learning_words', 'form_a_word_out_of_the_letters', 'insert_the_missing_letters_in_the_word', 'find_an_extra_word', 'match_words_by_pictures'],
+        'phrases' => ['form_a_sentence_out_of_the_words', 'fill_in_the_blanks_in_the_sentence', 'pronunciation_check'],
     ];
 
     /**
@@ -204,7 +292,7 @@ class AiLessonService
             $what = $names[$block];
             $fields = [
                 'material' => '"material": {"title": "...", "paragraphs": ["..."]}',
-                'words' => '"words": [{"word": "...", "transcription": "...", "ru": "...", "kk": "..."}]',
+                'words' => '"words": [{"word": "...", "transcription": "...", "ru": "...", "kk": "..."' . (!empty($brief['images']) ? ', "picture": true|false' : '') . '}]',
                 'phrases' => '"phrases": [{"phrase": "...", "ru": "...", "kk": "..."}]',
             ];
             $shape = '{' . $fields[$block] . ($dependent ? ', "tasks": [<new tasks of types ' . implode(', ', $dependent) . ' that fit the new ' . $block . '>]' : '') . '}';
@@ -239,7 +327,9 @@ class AiLessonService
             }
         }
 
-        return $this->normalize($plan, $types);
+        [$plan, $errors] = $this->normalize($plan, $types);
+
+        return [$this->fillMissingTitles($plan, $language), $errors];
     }
 
     protected function planPrompt(array $brief, array $language, array $volume, array $types, array $known = []): string
@@ -258,6 +348,15 @@ class AiLessonService
               . "  Do NOT put them into \"words\" as new words. Do reuse some of them in the material, phrases, statements and questions for review.\n"
             : '';
 
+        // «Лишнее слово»: групп по 3 слова урока — сколько позволяет число слов
+        $extraSections = max(2, min(3, intdiv($volume['words'], 3)));
+
+        // Картинки к словам: ИИ отмечает слова, которые можно нарисовать
+        $pictureField = !empty($brief['images']) ? ', "picture": true|false' : '';
+        $pictureRule = !empty($brief['images'])
+            ? "- \"picture\": true if the word can be clearly drawn as a picture for a flashcard (objects, animals, food, people, places, clear actions), false for abstract words, greetings, function words.\n"
+            : '';
+
         $taskSpecs = [
             'learning_words' => '{"type":"learning_words","title":"<heading in ' . $target . '>","title_ru":"...","title_kk":"...","words":["<word from words>", ...]} — at least 4 words',
             'form_a_word_out_of_the_letters' => '{"type":"form_a_word_out_of_the_letters","title":"<in ' . $target . '>","title_ru":"...","title_kk":"...","words":[...]} — words of 3+ letters',
@@ -265,6 +364,11 @@ class AiLessonService
             'form_a_sentence_out_of_the_words' => '{"type":"form_a_sentence_out_of_the_words","title":"<in ' . $target . '>","title_ru":"...","title_kk":"...","phrases":["<phrase from phrases>", ...]}',
             'right_or_wrong' => '{"type":"right_or_wrong","title":"<in ' . $target . '>","title_ru":"...","title_kk":"...","statements":[{"text":"<statement in ' . $target . ' about the material text>","ru":"...","kk":"...","answer":true|false}, ...]} — ' . $volume['items'] . ' statements, mix true and false',
             'choose_the_right_answer' => '{"type":"choose_the_right_answer","title":"<in ' . $target . '>","title_ru":"...","title_kk":"...","questions":[{"question":"<in ' . $target . '>","answers":[{"title":"...","is_correct":true|false}, ...]}, ...]} — ' . $volume['items'] . ' questions, 3–4 answers each, exactly one correct',
+            'fill_in_the_blanks_in_the_sentence' => '{"type":"fill_in_the_blanks_in_the_sentence","title":"<in ' . $target . '>","title_ru":"...","title_kk":"...","items":[{"phrase":"<phrase from phrases>","answer":"<ONE word of this phrase, exactly as written in it, without punctuation>","options":["<wrong word>", "<wrong word>"]}, ...]} — at least 2 items (different phrases). Test GRAMMAR: blank a verb, auxiliary, pronoun, preposition, article or question word (not a noun), and give 2–3 wrong forms that make the sentence grammatically wrong (e.g. "I ___ like a coffee." answer "would", wrong "will", "am"; "___ is your name?" answer "What", wrong "Who", "Where"). Never offer a word that would also give a correct sentence',
+            'find_an_extra_word' => '{"type":"find_an_extra_word","title":"<in ' . $target . '>","title_ru":"...","title_kk":"...","sections":[{"words":[{"word":"...","transcription":"...","ru":"...","kk":"..."}, x3],"extra":{"word":"...","transcription":"...","ru":"...","kk":"..."}}, ...]} — exactly ' . $extraSections . ' sections; in each, 3 words of ONE real category that a child would name (drinks, family members, jobs, colours, action verbs…) and 1 extra word of a clearly different category; all in ' . $target . '. Use a lesson word only where it truly fits the category — it is better to add simple level words than to force a lesson word into a wrong group; each section has a different category',
+            'answer_the_questions' => '{"type":"answer_the_questions","title":"<in ' . $target . '>","title_ru":"...","title_kk":"...","questions":[{"question":"<open question in ' . $target . ' about the material or the student\'s own life on the topic>","ru":"...","kk":"..."}, ...]} — ' . $volume['items'] . ' questions, each answerable in one short sentence at level ' . $brief['cefr'],
+            'match_words_by_pictures' => '{"type":"match_words_by_pictures","title":"<in ' . $target . '>","title_ru":"...","title_kk":"...","words":["<word from words with picture: true>", ...]} — 3–6 words that have pictures',
+            'pronunciation_check' => '{"type":"pronunciation_check","title":"<in ' . $target . '>","title_ru":"...","title_kk":"...","phrases":["<phrase from phrases>", ...]} — the student reads them aloud; 2–4 phrases',
         ];
         $tasks = implode("\n", array_map(fn ($t) => '  ' . $taskSpecs[$t], $types));
 
@@ -292,13 +396,13 @@ Rules:
 - Tasks may only use words from "words" and phrases from "phrases", copied exactly.
 - The material is a short text or dialogue on the topic in {$target} (4–8 paragraphs or lines; for a dialogue start each line with the speaker's name and a colon) that uses the lesson words.
 - Content must be appropriate for the students' age.
-{$knownRule}
+{$knownRule}{$pictureRule}
 Return a JSON object exactly like this:
 {
   "lesson_name": "<lesson title in Russian, max 80 chars>",
   "lesson_description": "<one sentence in Russian, max 100 chars>",
   "material": {"title": "<material title in Russian, max 80 chars>", "paragraphs": ["...", "..."]},
-  "words": [{"word": "...", "transcription": "...", "ru": "...", "kk": "..."}],
+  "words": [{"word": "...", "transcription": "...", "ru": "...", "kk": "..."{$pictureField}}],
   "phrases": [{"phrase": "...", "ru": "...", "kk": "..."}],
   "tasks": [
 {$tasks}
@@ -353,6 +457,8 @@ PROMPT;
                 'transcription' => trim($str($w['transcription'] ?? '', 100), '[]/'),
                 'ru' => $str($w['ru'] ?? '', 100),
                 'kk' => $str($w['kk'] ?? '', 100),
+                // Рисовать ли картинку (если в брифе включены картинки)
+                'picture' => filter_var($w['picture'] ?? false, FILTER_VALIDATE_BOOLEAN),
             ];
         }
 
@@ -451,12 +557,147 @@ PROMPT;
                     $errors[] = ['type' => $type, 'error' => 'not_enough_questions'];
                     continue;
                 }
+            } elseif ($type === 'match_words_by_pictures') {
+                // Только слова с картинкой
+                $withPicture = array_column(array_filter($out['words'], fn ($w) => $w['picture']), 'word');
+                $task['words'] = array_values(array_intersect($pick($t['words'] ?? [], $wordKeys, $wordsText), $withPicture));
+                if (count($task['words']) < 2) {
+                    $errors[] = ['type' => $type, 'error' => 'not_enough_words'];
+                    continue;
+                }
+            } elseif ($type === 'pronunciation_check') {
+                $task['phrases'] = $pick($t['phrases'] ?? [], $phraseKeys, $phrasesText);
+                if (!$task['phrases']) {
+                    $errors[] = ['type' => $type, 'error' => 'not_enough_phrases'];
+                    continue;
+                }
+            } elseif ($type === 'fill_in_the_blanks_in_the_sentence') {
+                // Пропуск — одно слово фразы; варианты — неверные слова
+                $task['items'] = [];
+                $used = [];
+                foreach ((array) ($t['items'] ?? []) as $item) {
+                    $i = array_search(mb_strtolower($str($item['phrase'] ?? '', 500)), $phraseKeys, true);
+                    if ($i === false || isset($used[$i])) {
+                        continue;
+                    }
+                    $phrase = $phrasesText[$i];
+                    $index = $this->blankIndex($phrase, $str($item['answer'] ?? '', 100));
+                    if ($index === null) {
+                        continue;
+                    }
+                    $answer = $this->bareWord(explode(' ', $phrase)[$index]);
+                    $options = [];
+                    foreach ((array) ($item['options'] ?? []) as $o) {
+                        $o = $this->bareWord($str($o, 100));
+                        if ($o !== '' && mb_strtolower($o) !== mb_strtolower($answer) && !in_array(mb_strtolower($o), array_map('mb_strtolower', $options), true)) {
+                            $options[] = $o;
+                        }
+                    }
+                    if (!$options) {
+                        continue;
+                    }
+                    $used[$i] = true;
+                    $task['items'][] = ['phrase' => $phrase, 'answer' => $answer, 'options' => array_slice($options, 0, 4)];
+                }
+                // Обработчик требует минимум две фразы
+                if (count($task['items']) < 2) {
+                    $errors[] = ['type' => $type, 'error' => 'not_enough_phrases'];
+                    continue;
+                }
+            } elseif ($type === 'answer_the_questions') {
+                $task['questions'] = [];
+                foreach ((array) ($t['questions'] ?? []) as $q) {
+                    $question = $str($q['question'] ?? '', 500);
+                    if ($question !== '') {
+                        $task['questions'][] = ['question' => $question, 'ru' => $str($q['ru'] ?? '', 500), 'kk' => $str($q['kk'] ?? '', 500)];
+                    }
+                }
+                if (!$task['questions']) {
+                    $errors[] = ['type' => $type, 'error' => 'not_enough_questions'];
+                    continue;
+                }
+            } elseif ($type === 'find_an_extra_word') {
+                // Группы из слов урока и лишнее слово (может быть не из урока)
+                $task['sections'] = [];
+                // Слово группы: строка (слово урока) или {word, transcription, ru, kk}.
+                // Слово урока берём из урока с его переводами
+                $wordOf = function ($w) use ($str, $wordKeys, $out) {
+                    $w = is_array($w) ? $w : ['word' => $w];
+                    $word = $str($w['word'] ?? '', 100);
+                    if ($word === '') {
+                        return null;
+                    }
+                    $i = array_search(mb_strtolower($word), $wordKeys, true);
+                    return $i !== false ? $out['words'][$i] : [
+                        'word' => $word,
+                        'transcription' => trim($str($w['transcription'] ?? '', 100), '[]/'),
+                        'ru' => $str($w['ru'] ?? '', 100),
+                        'kk' => $str($w['kk'] ?? '', 100),
+                    ];
+                };
+                foreach ((array) ($t['sections'] ?? []) as $sec) {
+                    $group = [];
+                    foreach ((array) ($sec['words'] ?? []) as $w) {
+                        $w = $wordOf($w);
+                        if ($w && !in_array(mb_strtolower($w['word']), array_map(fn ($x) => mb_strtolower($x['word']), $group), true)) {
+                            $group[] = $w;
+                        }
+                    }
+                    $extra = $wordOf($sec['extra'] ?? null);
+                    if (count($group) < 2 || !$extra || in_array(mb_strtolower($extra['word']), array_map(fn ($x) => mb_strtolower($x['word']), $group), true)) {
+                        continue;
+                    }
+                    $task['sections'][] = ['words' => array_slice($group, 0, 4), 'extra' => $extra];
+                }
+                // Обработчик требует минимум две группы
+                if (count($task['sections']) < 2) {
+                    $errors[] = ['type' => $type, 'error' => 'not_enough_words'];
+                    continue;
+                }
             }
 
             $out['tasks'][] = $task;
         }
 
         return [$out, $errors];
+    }
+
+    /** Слово без знаков препинания по краям: «güneşli.» → «güneşli» */
+    protected function bareWord(string $token): string
+    {
+        return preg_replace('/^[\p{P}\p{S}]+|[\p{P}\p{S}]+$/u', '', trim($token));
+    }
+
+    /** Номер слова фразы (по пробелам, как в обработчике), которое ИИ выбрал пропуском */
+    protected function blankIndex(string $phrase, string $answer): ?int
+    {
+        $answer = mb_strtolower($this->bareWord($answer));
+        if ($answer === '') {
+            return null;
+        }
+        foreach (explode(' ', $phrase) as $i => $token) {
+            if (mb_strtolower($this->bareWord($token)) === $answer) {
+                return $i;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Неверный вариант в том же виде, что и слово во фразе: с теми же знаками
+     * по краям и заглавной буквой — иначе вариант выдаёт ответ
+     */
+    protected function optionLike(string $token, string $option): string
+    {
+        preg_match('/^([\p{P}\p{S}]*)(.*?)([\p{P}\p{S}]*)$/u', $token, $m);
+        $core = $m[2] ?? $token;
+        $first = mb_substr($core, 0, 1);
+        if ($first !== '' && $first !== mb_strtolower($first)) {
+            $option = mb_strtoupper(mb_substr($option, 0, 1)) . mb_substr($option, 1);
+        }
+
+        return ($m[1] ?? '') . $option . ($m[3] ?? '');
     }
 
     /** Что обязательно для создания урока — сообщения для методиста */
@@ -474,6 +715,15 @@ PROMPT;
         foreach ($plan['tasks'] as $t) {
             if ($t['title'] === '' || $t['title_ru'] === '' || $t['title_kk'] === '') { $missing[] = 'task_titles'; break; }
         }
+        // Лишние слова не из урока попадут в словарь курса — нужны переводы
+        foreach ($plan['tasks'] as $t) {
+            foreach ($t['sections'] ?? [] as $sec) {
+                foreach (array_merge($sec['words'], [$sec['extra']]) as $w) {
+                    if ($w['ru'] === '' || $w['kk'] === '') { $missing[] = 'word_translations'; break 3; }
+                }
+            }
+        }
+        $missing = array_values(array_unique($missing));
         if (!$plan['tasks'] && !$plan['material']['paragraphs']) $missing[] = 'content';
 
         return $missing;
@@ -482,14 +732,19 @@ PROMPT;
     // ================= Создание урока =================
 
     /** Сколько шагов у создания — для полосы прогресса */
-    public function stepsTotal(array $plan): int
+    public function stepsTotal(array $plan, array $brief = []): int
     {
         $statements = 0;
         foreach ($plan['tasks'] as $t) {
-            $statements += count($t['statements'] ?? []);
+            // Утверждения, вопросы и лишние слова тоже озвучиваются
+            $statements += count($t['statements'] ?? [])
+                + ($t['type'] === 'answer_the_questions' ? count($t['questions']) : 0)
+                + array_sum(array_map(fn ($sec) => count($sec['words']) + 1, $t['sections'] ?? []));
         }
 
-        return 1 + count($plan['words']) + count($plan['phrases']) + $statements + 1 + count($plan['tasks']);
+        $pictures = !empty($brief['images']) ? count(array_filter($plan['words'], fn ($w) => !empty($w['picture']))) : 0;
+
+        return 1 + count($plan['words']) + $pictures + count($plan['phrases']) + $statements + 1 + count($plan['tasks']);
     }
 
     /**
@@ -531,6 +786,31 @@ PROMPT;
             $progress(++$step, 'words');
         }
 
+        // Картинки к словам, которые можно нарисовать. Уже есть в словаре курса —
+        // не рисуем заново; не получилось — урок создаётся без этой картинки
+        $images = !empty($brief['images']);
+        if ($images) {
+            $painter = app(WordImageService::class);
+            $audience = ($brief['age'] ?? 'adult') === 'adult' ? 'adults' : 'children';
+            foreach ($plan['words'] as $w) {
+                if (empty($w['picture'])) {
+                    continue;
+                }
+                $id = $wordIds[mb_strtolower($w['word'])];
+                if (!Dictionary::where('word_id', $id)->whereNull('image_file_id')->exists()) {
+                    $progress(++$step, 'images');
+                    continue;
+                }
+                try {
+                    $fileId = $painter->store($painter->generate($w['word'], $language['en'] ?? 'English', $w['ru'], $audience), $w['word']);
+                    Dictionary::where('word_id', $id)->update(['image_file_id' => $fileId]);
+                } catch (\Throwable $e) {
+                    \Log::warning('AI lesson word image skipped: ' . $e->getMessage());
+                }
+                $progress(++$step, 'images');
+            }
+        }
+
         $phraseIds = [];
         foreach ($plan['phrases'] as $p) {
             $phraseIds[mb_strtolower($p['phrase'])] = $this->sentenceId($p['phrase'], $p['ru'], $p['kk'], $courseId, $brief['voice_id'], $language['code']);
@@ -546,6 +826,25 @@ PROMPT;
             }
         }
 
+        // Вопросы «ответь на вопросы» — фразы курса; слова групп «лишнего
+        // слова» не из урока — слова курса (в словарь урока не попадают)
+        $extraIds = [];
+        foreach ($plan['tasks'] as $t) {
+            if ($t['type'] === 'answer_the_questions') {
+                foreach ($t['questions'] as $q) {
+                    $statementIds[mb_strtolower($q['question'])] = $this->sentenceId($q['question'], $q['ru'], $q['kk'], $courseId, $brief['voice_id'], $language['code']);
+                    $progress(++$step, 'phrases');
+                }
+            }
+            foreach ($t['sections'] ?? [] as $sec) {
+                foreach (array_merge($sec['words'], [$sec['extra']]) as $w) {
+                    $key = mb_strtolower($w['word']);
+                    $extraIds[$key] = $wordIds[$key] ?? $extraIds[$key] ?? $this->wordId($w, $courseId, $brief['voice_id'], $language['code']);
+                    $progress(++$step, 'words');
+                }
+            }
+        }
+
         // 3. Словарь урока
         if ($wordIds) {
             $this->addLessonDictionary($lesson->lesson_id, $plan['lesson_name'], array_values($wordIds));
@@ -556,7 +855,7 @@ PROMPT;
         $skipped = [];
         foreach ($plan['tasks'] as $t) {
             try {
-                $this->createTask($lesson->lesson_id, $t, $wordIds, $phraseIds, $statementIds);
+                $this->createTask($lesson->lesson_id, $t, $wordIds + $extraIds, $phraseIds, $statementIds, $images);
             } catch (\RuntimeException $e) {
                 \Log::warning('AI lesson task skipped: ' . $e->getMessage());
                 $skipped[] = $t['type'];
@@ -700,7 +999,7 @@ PROMPT;
      * Задание через обработчик типа: тот же набор полей, что форма отправляет
      * на последнем шаге, — и та же проверка
      */
-    protected function createTask(int $lessonId, array $t, array $wordIds, array $phraseIds, array $statementIds): void
+    protected function createTask(int $lessonId, array $t, array $wordIds, array $phraseIds, array $statementIds, bool $images = false): void
     {
         $data = [
             'lesson_id' => $lessonId,
@@ -722,7 +1021,7 @@ PROMPT;
                 $data += [
                     'words_count' => count($list), 'words' => json_encode($list, JSON_UNESCAPED_UNICODE),
                     'show_audio_button' => 1, 'play_audio_at_the_begin' => 1, 'play_audio_with_the_correct_answer' => 1,
-                    'play_error_sound_with_the_incorrect_answer' => 1, 'show_image' => 0, 'show_word' => 1,
+                    'play_error_sound_with_the_incorrect_answer' => 1, 'show_image' => (int) $images, 'show_word' => 1,
                     'show_transcription' => 1, 'options_num' => min(4, count($list)), 'seconds_per_word' => 15,
                     'in_the_main_lang' => 0,
                 ];
@@ -738,7 +1037,7 @@ PROMPT;
                 $data += [
                     'words_count' => count($list), 'words' => json_encode($list, JSON_UNESCAPED_UNICODE),
                     'show_audio_button' => 1, 'play_audio_at_the_begin' => 0, 'play_audio_with_the_correct_answer' => 1,
-                    'play_error_sound_with_the_incorrect_answer' => 1, 'show_image' => 0, 'show_transcription' => 1,
+                    'play_error_sound_with_the_incorrect_answer' => 1, 'show_image' => (int) $images, 'show_transcription' => 1,
                     'show_translate' => 1, 'seconds_per_word' => 30,
                 ];
                 break;
@@ -751,8 +1050,9 @@ PROMPT;
                 $list = array_values(array_filter($list, fn ($w) => $w['removedLetters']));
                 $data += [
                     'words_count' => count($list), 'words' => json_encode($list, JSON_UNESCAPED_UNICODE),
-                    'show_audio_button' => 1, 'show_image' => 0, 'show_transcription' => 1, 'show_translate' => 1,
-                    'impression_limit' => 3, 'seconds_per_word' => 30,
+                    'show_audio_button' => 1, 'show_image' => (int) $images, 'show_transcription' => 1, 'show_translate' => 1,
+                    // impression_limit — сколько слов показать ученику, 0 — все
+                    'impression_limit' => 0, 'seconds_per_word' => 30,
                 ];
                 break;
 
@@ -784,6 +1084,69 @@ PROMPT;
                     'questions_count' => count($t['questions']),
                     'questions' => json_encode($t['questions'], JSON_UNESCAPED_UNICODE),
                     'option_label' => 'with_letters', 'seconds_per_question' => 40,
+                ];
+                break;
+
+            case 'fill_in_the_blanks_in_the_sentence':
+                // Один пропуск с вариантами; первый вариант — правильный (как в ручной форме)
+                $list = array_map(function ($item) use ($phraseIds) {
+                    $index = $this->blankIndex($item['phrase'], $item['answer']);
+                    $token = explode(' ', $item['phrase'])[$index];
+                    return [
+                        'sentence_id' => $phraseIds[mb_strtolower($item['phrase'])],
+                        'sentence' => $item['phrase'],
+                        'removedWordIndex' => $index,
+                        'removedWordOptions' => array_merge([$token], array_map(fn ($o) => $this->optionLike($token, $o), $item['options'])),
+                    ];
+                }, $t['items']);
+                $data += [
+                    'sentences_count' => count($list), 'sentences' => json_encode($list, JSON_UNESCAPED_UNICODE),
+                    'find_word_option' => 'with_options', 'impression_limit' => 0, 'seconds_per_sentence' => 40,
+                ];
+                break;
+
+            case 'match_words_by_pictures':
+                // Только слова, у которых картинка действительно есть
+                $list = array_values(array_filter($words(), fn ($w) => Dictionary::where('word_id', $w['word_id'])->whereNotNull('image_file_id')->exists()));
+                if (count($list) < 2) {
+                    throw new \RuntimeException('Task match_words_by_pictures: not enough words with images');
+                }
+                $data += [
+                    'words_count' => count($list), 'words' => json_encode($list, JSON_UNESCAPED_UNICODE),
+                    'show_audio_button' => 1, 'show_transcription' => 0, 'show_translate' => 0,
+                    'impression_limit' => 0, 'seconds_per_word' => 20, 'match_words_by_pictures_option' => 'match_by_number',
+                ];
+                break;
+
+            case 'pronunciation_check':
+                $list = array_map(fn ($p) => ['sentence_id' => $phraseIds[mb_strtolower($p)], 'sentence' => $p], $t['phrases']);
+                $data += [
+                    'sentences_count' => count($list), 'sentences' => json_encode($list, JSON_UNESCAPED_UNICODE),
+                    'show_audio_button' => 1, 'show_translate' => 1, 'impression_limit' => 0, 'seconds_per_sentence' => 40,
+                ];
+                break;
+
+            case 'answer_the_questions':
+                // Ответ текстом, проверяет ИИ
+                $list = array_map(fn ($q) => [
+                    'sentence_id' => $statementIds[mb_strtolower($q['question'])],
+                    'checking_by' => 'by_ai',
+                ], $t['questions']);
+                $data += [
+                    'questions_count' => count($list), 'questions' => json_encode($list, JSON_UNESCAPED_UNICODE),
+                    'answer_the_questions_option' => 'text', 'impression_limit' => 0,
+                    'seconds_per_question' => 120, 'max_answer_attempts' => 2,
+                ];
+                break;
+
+            case 'find_an_extra_word':
+                $list = array_map(fn ($sec) => ['words' => array_merge(
+                    array_map(fn ($w) => ['word_id' => $wordIds[mb_strtolower($w['word'])], 'target' => 'false'], $sec['words']),
+                    [['word_id' => $wordIds[mb_strtolower($sec['extra']['word'])], 'target' => 'true']]
+                )], $t['sections']);
+                $data += [
+                    'sections_count' => count($list), 'sections' => json_encode($list, JSON_UNESCAPED_UNICODE),
+                    'show_audio_button' => 1, 'impression_limit' => 0, 'seconds_per_section' => 20,
                 ];
                 break;
         }

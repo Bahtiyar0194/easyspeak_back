@@ -284,6 +284,10 @@ class DictionaryController extends Controller
             
             $rules['new_word_image_file'] = 'file|mimes:'.$upload_config->mimes.'|max_mb:'.$upload_config->max_file_size_mb;
         }
+        elseif($request['upload_new_word_image_file'] == 'generate'){
+            // Картинка от ИИ (кнопка «Сгенерировать» в форме) — base64 JPEG 500px
+            $rules['generate_new_word_image_file'] = 'nullable|string|max:3000000';
+        }
         else{
             $rules['new_word_image_file_id'] = 'numeric';
         }
@@ -337,6 +341,12 @@ class DictionaryController extends Controller
                 $new_file->save();
 
                 $new_word->image_file_id = $new_file->file_id;
+            }
+        }
+        elseif($request['upload_new_word_image_file'] == 'generate'){
+            $generatedId = app(\App\Services\WordImageService::class)->storeBase64($request->input('generate_new_word_image_file'), (string) $request['word']);
+            if ($generatedId) {
+                $new_word->image_file_id = $generatedId;
             }
         }
         else{
@@ -413,6 +423,37 @@ class DictionaryController extends Controller
         return response()->json($new_word, 200);
     }
 
+    /**
+     * Картинка к слову от ИИ — для предпросмотра в форме слова.
+     * Ничего не сохраняет: файл появится, когда форму отправят
+     */
+    public function generate_image(Request $request)
+    {
+        $validator = Validator::make($request->all(), [
+            'word' => 'required|string|between:1,100',
+            'meaning' => 'nullable|string|max:100',
+            'course_id' => 'required|numeric',
+        ]);
+        if ($validator->fails()) {
+            return response()->json($validator->errors(), 422);
+        }
+
+        $language = app(\App\Services\CourseLanguage::class)->forCourse($request->course_id);
+
+        try {
+            $binary = app(\App\Services\WordImageService::class)->generate(
+                trim($request->word),
+                $language['en'] ?? 'English',
+                $request->meaning ? trim($request->meaning) : null
+            );
+        } catch (\Throwable $e) {
+            \Log::warning('Word image generation failed: ' . $e->getMessage());
+            return response()->json(['message' => trans('auth.image_generation_failed')], 502);
+        }
+
+        return response()->json(['base64' => base64_encode($binary)], 200);
+    }
+
     public function update(Request $request)
     {
         // Получаем язык из заголовка
@@ -431,6 +472,10 @@ class DictionaryController extends Controller
             ->first();
             
             $rules['edit_word_image_file'] = 'file|mimes:'.$upload_config->mimes.'|max_mb:'.$upload_config->max_file_size_mb;
+        }
+        elseif($request['upload_edit_word_image_file'] == 'generate'){
+            // Картинка от ИИ (кнопка «Сгенерировать» в форме) — base64 JPEG 500px
+            $rules['generate_edit_word_image_file'] = 'nullable|string|max:3000000';
         }
         else{
             $rules['edit_word_image_file_id'] = 'numeric';
@@ -485,6 +530,12 @@ class DictionaryController extends Controller
                     $new_file->save();
     
                     $edit_word->image_file_id = $new_file->file_id;
+                }
+            }
+            elseif($request['upload_edit_word_image_file'] == 'generate'){
+                $generatedId = app(\App\Services\WordImageService::class)->storeBase64($request->input('generate_edit_word_image_file'), (string) $request['word']);
+                if ($generatedId) {
+                    $edit_word->image_file_id = $generatedId;
                 }
             }
             else{

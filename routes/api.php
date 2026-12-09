@@ -330,6 +330,8 @@ Route::group([
             Route::get('/get/{word_id}', [DictionaryController::class, 'get_word'])->middleware('course_access:view');
             Route::post('/add', [DictionaryController::class, 'add'])->middleware('check_roles:9')->middleware('course_access:edit');
             Route::post('/update/{word_id}', [DictionaryController::class, 'update'])->middleware('check_roles:10')->middleware('course_access:edit');
+            // Картинка к слову от ИИ (предпросмотр в форме слова)
+            Route::post('/generate_image', [DictionaryController::class, 'generate_image'])->middleware('check_roles:9,10')->middleware('course_access:edit')->middleware('throttle:20,1');
 
             Route::post('/add_lesson_dictionary/{lesson_id}', [DictionaryController::class, 'add_lesson_dictionary'])->middleware('check_roles:13')->middleware('course_access:edit');
             Route::get('/get_lesson_dictionary/{lesson_id}', [DictionaryController::class, 'get_lesson_dictionary'])->middleware('course_access:view');

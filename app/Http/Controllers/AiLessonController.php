@@ -122,8 +122,13 @@ class AiLessonController extends Controller
             'minutes' => (int) $b['minutes'],
             'lesson_type_id' => (int) $b['lesson_type_id'],
             // Порядок заданий — как в списке типов
-            'task_types' => array_values(array_intersect(array_keys(AiLessonService::TASK_TYPES), $b['task_types'])),
+            'task_types' => array_values(array_diff(
+                array_intersect(array_keys(AiLessonService::TASK_TYPES), $b['task_types']),
+                // Задания по картинкам — только если картинки к словам включены
+                !empty($b['images']) ? [] : AiLessonService::IMAGE_TASKS
+            )),
             'locale' => $this->locale($request),
+            'images' => filter_var($b['images'] ?? false, FILTER_VALIDATE_BOOLEAN),
         ];
         if ($withVoice) {
             $brief['voice_id'] = $b['voice_id'];
@@ -202,13 +207,15 @@ class AiLessonController extends Controller
             return response()->json(['message' => 'Access denied'], 403);
         }
 
-        [$validator] = $this->validateBrief($request, true);
+        [$validator, $language] = $this->validateBrief($request, true);
         if ($validator->fails()) {
             return response()->json($validator->errors(), 422);
         }
 
         $brief = $this->briefData($request, true);
         [$plan, $taskErrors] = $this->service->normalize((array) $request->input('plan', []), $brief['task_types']);
+        // Методист добавил слово / фразу без перевода или стёр название — дописывает ИИ
+        $plan = $this->service->fillMissingTitles($plan, $language);
         $missing = $this->service->missingRequired($plan);
 
         if ($missing) {
@@ -221,7 +228,7 @@ class AiLessonController extends Controller
         $generation->user_id = auth()->user()->user_id;
         $generation->brief = $brief;
         $generation->plan = $plan;
-        $generation->total = $this->service->stepsTotal($plan);
+        $generation->total = $this->service->stepsTotal($plan, $brief);
         $generation->save();
 
         GenerateAiLessonJob::dispatchAfterResponse($generation->generation_id);

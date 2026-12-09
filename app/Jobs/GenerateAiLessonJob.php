@@ -44,7 +44,7 @@ class GenerateAiLessonJob implements ShouldQueue
         app()->setLocale($generation->brief['locale'] ?? 'ru');
 
         $generation->status = 'running';
-        $generation->total = $service->stepsTotal($generation->plan);
+        $generation->total = $service->stepsTotal($generation->plan, $generation->brief);
         $generation->save();
 
         try {

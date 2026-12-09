@@ -35,4 +35,5 @@ return [
     'invite_other_group' => 'You already study this level in the group ":group".',
     'ai_lesson_plan_failed' => 'AI could not build the lesson plan. Try again or change the topic.',
     'ai_lesson_failed' => 'Could not create the lesson. Try again: the part already created stays in the lesson draft.',
+    'image_generation_failed' => 'Could not generate the image. Please try again.',
 ];
