@@ -8,6 +8,7 @@ use App\Services\AiLessonService;
 use App\Services\CourseLanguage;
 use App\Services\CourseService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
@@ -84,7 +85,32 @@ class AiLessonController extends Controller
             'cefr' => AiLessonService::CEFR,
             'ages' => AiLessonService::AGES,
             'minutes' => AiLessonService::MINUTES,
+            // Бриф по умолчанию: как в прошлый раз у этого методиста в курсе
+            'defaults' => $this->service->briefDefaults($request->section_id, auth()->user()->user_id),
         ], 200);
+    }
+
+    /** Подсказки тем следующего урока раздела (ИИ). Ничего не сохраняется */
+    public function topics(Request $request)
+    {
+        if (!$this->allowed($request->section_id)) {
+            return response()->json(['message' => 'Access denied'], 403);
+        }
+
+        $cefr = in_array($request->cefr, AiLessonService::CEFR, true) ? $request->cefr : 'A2';
+        try {
+            $topics = $this->service->suggestTopics(
+                $request->section_id,
+                $this->sectionLanguage($request->section_id),
+                $cefr,
+                $this->locale($request)
+            );
+        } catch (\Throwable $e) {
+            \Log::warning('AI lesson topics failed: ' . $e->getMessage());
+            $topics = [];
+        }
+
+        return response()->json(['topics' => $topics], 200);
     }
 
     protected function validateBrief(Request $request, bool $needVoice)
@@ -247,12 +273,16 @@ class AiLessonController extends Controller
             return response()->json(['message' => 'Not found'], 404);
         }
 
+        // Методист следит за созданием в окне — уведомление в колокольчик не нужно
+        Cache::put(GenerateAiLessonJob::watchKey($generation->uuid), true, 20);
+
         return response()->json([
             'status' => $generation->status,
             'progress' => $generation->progress,
             'total' => $generation->total,
             'step' => $generation->step,
             'lesson_id' => $generation->lesson_id,
+            'stages' => $this->service->stages($generation->plan, $generation->brief, (int) $generation->progress),
             'error' => $generation->status === 'failed' ? trans('auth.ai_lesson_failed') : null,
             // Урок создан, но эти задания пропущены
             'skipped' => $generation->status === 'done' ? (json_decode($generation->error ?? '[]', true) ?: []) : [],

@@ -80,6 +80,94 @@ class AiLessonService
         ));
     }
 
+    // ================= Бриф =================
+
+    /**
+     * Бриф по умолчанию: настройки последнего урока, созданного этим методистом
+     * в курсе. Уровень CEFR — как у последнего урока с ИИ на этом уровне курса,
+     * иначе по номеру уровня в курсе (1-й — A1, 2-й — A2 …)
+     */
+    public function briefDefaults($sectionId, int $userId): array
+    {
+        $section = DB::table('course_sections')
+            ->join('course_levels', 'course_levels.level_id', '=', 'course_sections.level_id')
+            ->where('course_sections.section_id', $sectionId)
+            ->first(['course_levels.level_id', 'course_levels.course_id']);
+        if (!$section) {
+            return [];
+        }
+
+        $lastBrief = function ($query) {
+            $brief = $query->orderByDesc('ai_lesson_generations.generation_id')->value('ai_lesson_generations.brief');
+            return $brief ? (json_decode($brief, true) ?: []) : [];
+        };
+        $inCourse = fn () => DB::table('ai_lesson_generations')
+            ->join('course_sections', 'course_sections.section_id', '=', 'ai_lesson_generations.section_id')
+            ->join('course_levels', 'course_levels.level_id', '=', 'course_sections.level_id')
+            ->where('course_levels.course_id', $section->course_id);
+
+        $defaults = array_intersect_key(
+            $lastBrief($inCourse()->where('ai_lesson_generations.user_id', $userId)),
+            array_flip(['age', 'minutes', 'lesson_type_id', 'task_types', 'voice_id', 'images'])
+        );
+
+        $cefr = $lastBrief($inCourse()->where('course_levels.level_id', $section->level_id))['cefr'] ?? null;
+        if (!in_array($cefr, self::CEFR, true)) {
+            $position = DB::table('course_levels')
+                ->where('course_id', $section->course_id)
+                ->where('level_id', '<', $section->level_id)
+                ->count();
+            $cefr = self::CEFR[min($position, count(self::CEFR) - 1)];
+        }
+        $defaults['cefr'] = $cefr;
+
+        return $defaults;
+    }
+
+    /**
+     * Подсказки тем для нового урока раздела: 4 темы, которых ещё нет в разделе
+     * и уровне, на языке интерфейса методиста
+     */
+    public function suggestTopics($sectionId, array $language, string $cefr, string $locale): array
+    {
+        $section = DB::table('course_sections')->where('section_id', $sectionId)->first(['section_name', 'level_id']);
+        if (!$section) {
+            return [];
+        }
+
+        $inSection = DB::table('lessons')->where('section_id', $sectionId)->orderBy('sort_num')->pluck('lesson_name')->all();
+        $inLevel = DB::table('lessons')
+            ->join('course_sections', 'course_sections.section_id', '=', 'lessons.section_id')
+            ->where('course_sections.level_id', $section->level_id)
+            ->where('lessons.section_id', '!=', $sectionId)
+            ->orderByDesc('lessons.lesson_id')
+            ->limit(40)
+            ->pluck('lessons.lesson_name')
+            ->all();
+
+        $interface = $locale === 'kk' ? 'Kazakh' : 'Russian';
+        $list = fn ($a) => $a ? '- ' . implode("\n- ", $a) : '(none)';
+        $system = "You help a methodologist plan the next lesson of a {$language['en']} course (CEFR {$cefr}).\n"
+            . "Section: \"{$section->section_name}\".\n"
+            . "Lessons already in this section:\n" . $list($inSection) . "\n"
+            . "Lessons in other sections of this level:\n" . $list($inLevel) . "\n\n"
+            . "Suggest 4 topics for the NEXT lesson of this section: they continue the section logically, do not repeat existing lessons, "
+            . "suit CEFR {$cefr}, are concrete and everyday (e.g. \"At the café\", \"My daily routine\"). "
+            . "Write each topic in {$interface}: a short title of 1–4 words, no colon, no subtitle, no numbering, no quotes.\n"
+            . 'Answer JSON: {"topics": ["…", "…", "…", "…"]}';
+
+        $json = $this->askJson($system, 'Suggest the topics now.', 'gpt-4o-mini');
+
+        return collect($json['topics'] ?? [])
+            ->filter(fn ($t) => is_string($t))
+            ->map(fn ($t) => mb_substr(trim($t, " \t\n\"«»."), 0, 60))
+            ->filter(fn ($t) => mb_strlen($t) >= 3)
+            ->unique(fn ($t) => mb_strtolower($t))
+            ->take(4)
+            ->values()
+            ->all();
+    }
+
     // ================= План =================
 
     /**
@@ -221,13 +309,13 @@ class AiLessonService
     }
 
     /** Запрос к ИИ с ответом-JSON. Разовые сбои OpenAI (5xx, обрыв) — ещё две попытки */
-    protected function askJson(string $system, string $user): array
+    protected function askJson(string $system, string $user, string $model = 'gpt-4o'): array
     {
         $response = Http::withToken(config('services.openai.key'))
             ->timeout(120)
             ->retry(3, 1500, fn ($e) => !($e instanceof \Illuminate\Http\Client\RequestException) || $e->response->serverError())
             ->post(rtrim(config('services.openai.url'), '/') . '/chat/completions', [
-                'model' => 'gpt-4o',
+                'model' => $model,
                 'temperature' => 0.7,
                 'response_format' => ['type' => 'json_object'],
                 'messages' => [
@@ -731,20 +819,66 @@ PROMPT;
 
     // ================= Создание урока =================
 
+    /**
+     * Шаги создания по порядку — так же, как их проходит generate():
+     * [[этап, сколько шагов], …]. Из них — полоса прогресса и список этапов
+     */
+    protected function stepSegments(array $plan, array $brief = []): array
+    {
+        $segments = [['material', 1], ['words', count($plan['words'])]];
+        if (!empty($brief['images'])) {
+            $segments[] = ['images', count(array_filter($plan['words'], fn ($w) => !empty($w['picture'])))];
+        }
+        $segments[] = ['phrases', count($plan['phrases'])];
+        // Утверждения, вопросы и слова групп «лишнего слова» тоже озвучиваются
+        foreach ($plan['tasks'] as $t) {
+            $segments[] = ['phrases', count($t['statements'] ?? [])];
+        }
+        foreach ($plan['tasks'] as $t) {
+            if ($t['type'] === 'answer_the_questions') {
+                $segments[] = ['phrases', count($t['questions'])];
+            }
+            $segments[] = ['words', array_sum(array_map(fn ($sec) => count($sec['words']) + 1, $t['sections'] ?? []))];
+        }
+        $segments[] = ['dictionary', 1];
+        $segments[] = ['tasks', count($plan['tasks'])];
+
+        return $segments;
+    }
+
     /** Сколько шагов у создания — для полосы прогресса */
     public function stepsTotal(array $plan, array $brief = []): int
     {
-        $statements = 0;
-        foreach ($plan['tasks'] as $t) {
-            // Утверждения, вопросы и лишние слова тоже озвучиваются
-            $statements += count($t['statements'] ?? [])
-                + ($t['type'] === 'answer_the_questions' ? count($t['questions']) : 0)
-                + array_sum(array_map(fn ($sec) => count($sec['words']) + 1, $t['sections'] ?? []));
+        return array_sum(array_column($this->stepSegments($plan, $brief), 1));
+    }
+
+    /**
+     * Этапы создания для методиста: текст, слова, картинки, фразы, задания —
+     * сколько сделано из скольких (словарь урока — часть «слов»)
+     */
+    public function stages(array $plan, array $brief, int $progress): array
+    {
+        $stages = [];
+        foreach (['material', 'words', 'images', 'phrases', 'tasks'] as $key) {
+            $stages[$key] = ['key' => $key, 'done' => 0, 'total' => 0];
+        }
+        $left = $progress;
+        $current = null; // этап, который идёт сейчас (слова «лишнего» озвучиваются после фраз)
+        foreach ($this->stepSegments($plan, $brief) as [$label, $count]) {
+            $key = $label === 'dictionary' ? 'words' : $label;
+            $done = min($count, max(0, $left));
+            if ($current === null && $done < $count) {
+                $current = $key;
+            }
+            $left -= $count;
+            $stages[$key]['total'] += $count;
+            $stages[$key]['done'] += $done;
+        }
+        foreach ($stages as $key => $s) {
+            $stages[$key]['active'] = $key === $current;
         }
 
-        $pictures = !empty($brief['images']) ? count(array_filter($plan['words'], fn ($w) => !empty($w['picture']))) : 0;
-
-        return 1 + count($plan['words']) + $pictures + count($plan['phrases']) + $statements + 1 + count($plan['tasks']);
+        return array_values(array_filter($stages, fn ($s) => $s['total'] > 0));
     }
 
     /**

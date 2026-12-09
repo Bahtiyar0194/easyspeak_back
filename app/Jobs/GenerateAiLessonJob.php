@@ -5,6 +5,8 @@ namespace App\Jobs;
 use App\Models\AiLessonGeneration;
 use App\Models\User;
 use App\Services\AiLessonService;
+use App\Services\NotificationService;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -27,6 +29,12 @@ class GenerateAiLessonJob implements ShouldQueue
     public function __construct(int $generationId)
     {
         $this->generationId = $generationId;
+    }
+
+    /** Метка «окно создания открыто» (её ставит опрос статуса) */
+    public static function watchKey(string $uuid): string
+    {
+        return 'ai_lesson_watch:' . $uuid;
     }
 
     public function handle(AiLessonService $service)
@@ -65,5 +73,27 @@ class GenerateAiLessonJob implements ShouldQueue
             $generation->error = mb_substr($e->getMessage(), 0, 1000);
             $generation->save();
         }
+
+        $this->notify($generation);
+    }
+
+    /**
+     * Методист закрыл окно, не дождавшись, — сообщаем в колокольчик:
+     * урок готов (ссылка на черновик) или создать не получилось
+     */
+    protected function notify(AiLessonGeneration $generation): void
+    {
+        if (Cache::has(self::watchKey($generation->uuid))) {
+            return;
+        }
+
+        $notifications = app(NotificationService::class);
+        $lesson = $generation->lesson_id ? $notifications->lessonInfo($generation->lesson_id) : ['name' => null, 'link' => null];
+        $notifications->send(
+            [$generation->user_id],
+            $generation->status === 'done' ? 'ai_lesson_ready' : 'ai_lesson_failed',
+            ['lesson' => $lesson['name'] ?: ($generation->plan['lesson_name'] ?? '')],
+            $lesson['link']
+        );
     }
 }

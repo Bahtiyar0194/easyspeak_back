@@ -263,7 +263,8 @@ Route::group([
         'middleware' => ['auth:sanctum'],
     ], function ($router) {
         Route::get('/options/{section_id}', [\App\Http\Controllers\AiLessonController::class, 'options'])->middleware('course_access:edit');
-        Route::post('/plan/{section_id}', [\App\Http\Controllers\AiLessonController::class, 'plan'])->middleware('course_access:edit')->middleware('throttle:10,1');
+        Route::get('/topics/{section_id}', [\App\Http\Controllers\AiLessonController::class, 'topics'])->middleware('course_access:edit')->middleware('throttle:20,1');
+        Route::post('/plan/{section_id}',[\App\Http\Controllers\AiLessonController::class, 'plan'])->middleware('course_access:edit')->middleware('throttle:10,1');
         Route::post('/regenerate/{section_id}', [\App\Http\Controllers\AiLessonController::class, 'regenerate'])->middleware('course_access:edit')->middleware('throttle:20,1');
         Route::post('/generate/{section_id}', [\App\Http\Controllers\AiLessonController::class, 'generate'])->middleware('course_access:edit')->middleware('throttle:5,1');
         Route::get('/status/{uuid}', [\App\Http\Controllers\AiLessonController::class, 'status']);
