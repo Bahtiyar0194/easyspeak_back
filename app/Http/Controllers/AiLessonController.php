@@ -147,13 +147,52 @@ class AiLessonController extends Controller
         @set_time_limit(180);
 
         try {
-            $plan = $this->service->plan($this->briefData($request, false), $language);
+            $plan = $this->service->plan($this->briefData($request, false), $language, $this->service->knownWords($request->section_id));
         } catch (\Throwable $e) {
             \Log::warning('AI lesson plan failed: ' . $e->getMessage());
             return response()->json(['message' => trans('auth.ai_lesson_plan_failed')], 502);
         }
 
         return response()->json(['plan' => $plan], 200);
+    }
+
+    /** «Другой вариант» одного блока плана; остальной план не меняется */
+    public function regenerate(Request $request)
+    {
+        if (!$this->allowed($request->section_id)) {
+            return response()->json(['message' => 'Access denied'], 403);
+        }
+
+        [$validator, $language] = $this->validateBrief($request, false);
+        $blockValidator = Validator::make($request->all(), [
+            'block' => 'required|in:material,words,phrases,task',
+            'task_index' => 'required_if:block,task|nullable|integer|min:0',
+            'wish' => 'nullable|string|max:300',
+            'plan' => 'required|array',
+        ]);
+        if ($validator->fails() || $blockValidator->fails()) {
+            return response()->json($validator->errors()->merge($blockValidator->errors()), 422);
+        }
+
+        @set_time_limit(180);
+
+        $brief = $this->briefData($request, false);
+        try {
+            [$plan, $taskErrors] = $this->service->regenerate(
+                $brief,
+                $language,
+                (array) $request->input('plan'),
+                $request->block,
+                $request->block === 'task' ? (int) $request->task_index : null,
+                $request->wish ? trim($request->wish) : null,
+                $this->service->knownWords($request->section_id)
+            );
+        } catch (\Throwable $e) {
+            \Log::warning('AI lesson regenerate failed: ' . $e->getMessage());
+            return response()->json(['message' => trans('auth.ai_lesson_plan_failed')], 502);
+        }
+
+        return response()->json(['plan' => $plan, 'task_errors' => $taskErrors], 200);
     }
 
     /** Создать урок по утверждённому (поправленному) плану — в фоне */

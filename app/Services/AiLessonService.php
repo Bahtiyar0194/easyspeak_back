@@ -73,14 +73,68 @@ class AiLessonService
 
     // ================= План =================
 
-    public function plan(array $brief, array $language): array
+    /**
+     * Слова, которые ученики уже прошли в этом курсе: словари уроков
+     * предыдущих уровней и разделов этого уровня до текущего (видимые уроки).
+     * ИИ не даёт их как новые, а повторяет в текстах и заданиях
+     */
+    public function knownWords($sectionId, int $limit = 250): array
+    {
+        $section = DB::table('course_sections')
+            ->join('course_levels', 'course_levels.level_id', '=', 'course_sections.level_id')
+            ->where('course_sections.section_id', $sectionId)
+            ->first(['course_sections.sort_num', 'course_levels.level_id', 'course_levels.course_id']);
+        if (!$section) {
+            return [];
+        }
+
+        return DB::table('lesson_dictionary')
+            ->join('lesson_dictionary_category', 'lesson_dictionary_category.category_id', '=', 'lesson_dictionary.category_id')
+            ->join('lessons', 'lessons.lesson_id', '=', 'lesson_dictionary_category.lesson_id')
+            ->join('course_sections', 'course_sections.section_id', '=', 'lessons.section_id')
+            ->join('course_levels', 'course_levels.level_id', '=', 'course_sections.level_id')
+            ->join('dictionary', 'dictionary.word_id', '=', 'lesson_dictionary.word_id')
+            ->where('course_levels.course_id', $section->course_id)
+            ->where('lessons.is_draft', false)
+            ->where('lessons.show_status_id', Lesson::SHOW)
+            ->where(function ($q) use ($section) {
+                $q->where('course_levels.level_id', '<', $section->level_id)
+                    ->orWhere(function ($q) use ($section) {
+                        $q->where('course_levels.level_id', $section->level_id)
+                            ->where('course_sections.sort_num', '<=', $section->sort_num);
+                    });
+            })
+            // Свежие — первыми: они важнее для повторения
+            ->orderByDesc('course_levels.level_id')
+            ->orderByDesc('course_sections.sort_num')
+            ->orderByDesc('lessons.sort_num')
+            ->limit($limit * 2)
+            ->pluck('dictionary.word')
+            ->map(fn ($w) => trim($w))
+            ->unique(fn ($w) => mb_strtolower($w))
+            ->take($limit)
+            ->values()
+            ->all();
+    }
+
+    public function plan(array $brief, array $language, array $known = []): array
     {
         $volume = self::VOLUME[$brief['minutes']];
         $types = $brief['task_types'];
 
-        $system = $this->planPrompt($brief, $language, $volume, $types);
+        $plan = $this->askJson(
+            $this->planPrompt($brief, $language, $volume, $types, $known),
+            'Create the lesson plan now. Answer with the JSON object only.'
+        );
 
-        // Разовые сбои OpenAI (5xx, обрыв) — ещё две попытки
+        [$plan] = $this->normalize($plan, $types);
+
+        return $plan;
+    }
+
+    /** Запрос к ИИ с ответом-JSON. Разовые сбои OpenAI (5xx, обрыв) — ещё две попытки */
+    protected function askJson(string $system, string $user): array
+    {
         $response = Http::withToken(env('OPENAI_API_KEY'))
             ->timeout(120)
             ->retry(3, 1500, fn ($e) => !($e instanceof \Illuminate\Http\Client\RequestException) || $e->response->serverError())
@@ -90,7 +144,7 @@ class AiLessonService
                 'response_format' => ['type' => 'json_object'],
                 'messages' => [
                     ['role' => 'system', 'content' => $system],
-                    ['role' => 'user', 'content' => 'Create the lesson plan now. Answer with the JSON object only.'],
+                    ['role' => 'user', 'content' => $user],
                 ],
             ]);
 
@@ -98,18 +152,97 @@ class AiLessonService
             throw new \RuntimeException('AI request failed: ' . $response->status());
         }
 
-        $plan = json_decode($response->json('choices.0.message.content') ?? '', true);
+        $json = json_decode($response->json('choices.0.message.content') ?? '', true);
 
-        if (!is_array($plan)) {
+        if (!is_array($json)) {
             throw new \RuntimeException('AI returned invalid JSON');
         }
 
-        [$plan] = $this->normalize($plan, $types);
-
-        return $plan;
+        return $json;
     }
 
-    protected function planPrompt(array $brief, array $language, array $volume, array $types): string
+    // Блоки плана, которые можно переделать отдельно, и задания, которые от них
+    // зависят: новые слова — новые задания на слова, новый текст — новые
+    // вопросы и утверждения по нему
+    const BLOCK_TASKS = [
+        'material' => ['right_or_wrong', 'choose_the_right_answer'],
+        'words' => ['learning_words', 'form_a_word_out_of_the_letters', 'insert_the_missing_letters_in_the_word'],
+        'phrases' => ['form_a_sentence_out_of_the_words'],
+    ];
+
+    /**
+     * «Другой вариант» одного блока плана: текста, слов, фраз или задания.
+     * Остальной план (с правками методиста) не меняется. Возвращает [план, ошибки]
+     */
+    public function regenerate(array $brief, array $language, array $plan, string $block, ?int $taskIndex, ?string $wish, array $known = []): array
+    {
+        $volume = self::VOLUME[$brief['minutes']];
+        $types = $brief['task_types'];
+        // Индекс задания — по списку методиста, поэтому подставляем в план как
+        // пришёл; в подсказку ИИ — почищенный план
+        $plan['words'] = array_values((array) ($plan['words'] ?? []));
+        $plan['phrases'] = array_values((array) ($plan['phrases'] ?? []));
+        $plan['tasks'] = array_values(array_filter((array) ($plan['tasks'] ?? []), 'is_array'));
+        [$clean] = $this->normalize($plan, $types);
+
+        $present = array_column($plan['tasks'], 'type');
+        $dependent = array_values(array_intersect(self::BLOCK_TASKS[$block] ?? [], $present));
+
+        if ($block === 'task') {
+            $type = $plan['tasks'][$taskIndex]['type'] ?? null;
+            if (!$type) {
+                throw new \InvalidArgumentException('Unknown task');
+            }
+            $what = "ONLY task #" . ($taskIndex + 1) . " (type \"{$type}\"). Use the current words, phrases and material of the plan";
+            $shape = '{"task": {<the new task, same format and type as in the plan>}}';
+        } else {
+            $names = [
+                'material' => 'ONLY the material (text or dialogue) and its title',
+                'words' => 'ONLY the lesson words (make ' . max(count($plan['words']), 4) . ' new words; you may keep a few good ones)',
+                'phrases' => 'ONLY the lesson phrases (make ' . max(count($plan['phrases']), 2) . ' phrases)',
+            ];
+            $what = $names[$block];
+            $fields = [
+                'material' => '"material": {"title": "...", "paragraphs": ["..."]}',
+                'words' => '"words": [{"word": "...", "transcription": "...", "ru": "...", "kk": "..."}]',
+                'phrases' => '"phrases": [{"phrase": "...", "ru": "...", "kk": "..."}]',
+            ];
+            $shape = '{' . $fields[$block] . ($dependent ? ', "tasks": [<new tasks of types ' . implode(', ', $dependent) . ' that fit the new ' . $block . '>]' : '') . '}';
+            if ($dependent) {
+                $what .= ', and rebuild the tasks that depend on it (' . implode(', ', $dependent) . ')';
+            }
+        }
+
+        $wishText = $wish ? "\nThe methodologist's wish for the new version: {$wish}" : '';
+        $user = "Here is the current lesson plan (the methodologist may have edited it):\n"
+            . json_encode($clean, JSON_UNESCAPED_UNICODE)
+            . "\n\nWrite a different version of {$what}. Keep everything else as it is.{$wishText}"
+            . "\nReturn a JSON object exactly like this: {$shape}";
+
+        $answer = $this->askJson($this->planPrompt($brief, $language, $volume, $types, $known), $user);
+
+        // Подставляем новый блок в план
+        if ($block === 'task') {
+            if (is_array($answer['task'] ?? null)) {
+                $answer['task']['type'] = $plan['tasks'][$taskIndex]['type'];
+                $plan['tasks'][$taskIndex] = $answer['task'];
+            }
+        } else {
+            if (isset($answer[$block])) {
+                $plan[$block] = $answer[$block];
+            }
+            foreach ((array) ($answer['tasks'] ?? []) as $newTask) {
+                $i = array_search($newTask['type'] ?? null, array_column($plan['tasks'], 'type'), true);
+                if ($i !== false && in_array($newTask['type'], $dependent, true)) {
+                    $plan['tasks'][$i] = $newTask;
+                }
+            }
+        }
+
+        return $this->normalize($plan, $types);
+    }
+
+    protected function planPrompt(array $brief, array $language, array $volume, array $types, array $known = []): string
     {
         $target = $language['en'] ?? 'English';
         $transcription = $language['transcription'] ?? 'IPA transcription';
@@ -119,6 +252,11 @@ class AiLessonService
             ? 'informally (Russian «ты», Kazakh «сен»)'
             : 'politely (Russian «вы», Kazakh «сіз»)';
         $goal = !empty($brief['goal']) ? "Lesson goal: {$brief['goal']}\n" : '';
+        // Уже пройденное в курсе: не давать как новое, повторять
+        $knownRule = $known
+            ? "- Students already learned these words in earlier lessons of the course: " . implode(', ', $known) . ".\n"
+              . "  Do NOT put them into \"words\" as new words. Do reuse some of them in the material, phrases, statements and questions for review.\n"
+            : '';
 
         $taskSpecs = [
             'learning_words' => '{"type":"learning_words","title":"<heading in ' . $target . '>","title_ru":"...","title_kk":"...","words":["<word from words>", ...]} — at least 4 words',
@@ -154,7 +292,7 @@ Rules:
 - Tasks may only use words from "words" and phrases from "phrases", copied exactly.
 - The material is a short text or dialogue on the topic in {$target} (4–8 paragraphs or lines; for a dialogue start each line with the speaker's name and a colon) that uses the lesson words.
 - Content must be appropriate for the students' age.
-
+{$knownRule}
 Return a JSON object exactly like this:
 {
   "lesson_name": "<lesson title in Russian, max 80 chars>",
