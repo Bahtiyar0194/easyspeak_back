@@ -52,6 +52,8 @@ return [
         'url' => env('OPENAI_API_URL'),
         // Модель для проверки ответов в задании «Ответь на вопросы»
         'answer_check_model' => env('OPENAI_ANSWER_CHECK_MODEL', 'gpt-4o'),
+        // Перевод содержимого курса на новый язык курса (CourseTranslationService)
+        'translate_model' => env('OPENAI_TRANSLATE_MODEL', 'gpt-4o'),
         // Картинки к словам (WordImageService)
         'image_model' => env('OPENAI_IMAGE_MODEL', 'gpt-image-2'),
         'image_quality' => env('OPENAI_IMAGE_QUALITY', 'low'),

@@ -28,6 +28,9 @@ abstract class TaskHandler
     /** @var TaskService */
     protected $taskService;
 
+    /** @var Request|null Запрос в handle() — для правил, зависящих от курса */
+    protected $request;
+
     public function __construct(TaskService $taskService)
     {
         $this->taskService = $taskService;
@@ -72,6 +75,9 @@ abstract class TaskHandler
 
     protected function handle(Request $request, bool $is_edit)
     {
+        // Запрос, который сейчас проверяется (stepRules его не получают; ИИ-урок
+        // передаёт собранный Request, а не текущий HTTP-запрос)
+        $this->request = $request;
         $step = (int) $request->step;
         $final_step = $this->stepsCount();
 
@@ -213,7 +219,7 @@ abstract class TaskHandler
 
     protected function language(Request $request): Language
     {
-        return Language::where('lang_tag', '=', $request->header('Accept-Language'))->firstOrFail();
+        return Language::forLocale($request->header('Accept-Language'));
     }
 
     /**
@@ -236,12 +242,16 @@ abstract class TaskHandler
     /** Общие правила шага с опциями задания (имя, slug, платформа, попытки) */
     protected function baseOptionsRules(): array
     {
-        return [
+        // Заголовок — на языках курса: курс по заданию (правка) или по уроку (создание)
+        $request = $this->request ?? request();
+        $courseId = $request->task_id
+            ? \App\Services\ContentLanguages::courseIdFor('tasks_lang', (int) $request->task_id)
+            : \App\Services\ContentLanguages::courseIdForLesson($request->lesson_id);
+
+        return array_merge([
             'task_slug' => 'required',
-            'task_name_kk' => 'required',
-            'task_name_ru' => 'required',
             'max_attempts' => 'required|numeric',
             'show_on_platform' => 'required|string',
-        ];
+        ], \App\Services\ContentLanguages::rules($courseId, 'task_name_', 'required'));
     }
 }

@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Jobs\GenerateAiLessonJob;
 use App\Models\AiLessonGeneration;
+use App\Models\Language;
 use App\Services\AiLessonService;
 use App\Services\CourseLanguage;
 use App\Services\CourseService;
@@ -27,9 +28,10 @@ class AiLessonController extends Controller
         $this->service = $service;
     }
 
+    /** Язык интерфейса (уже приведён SetLocale к kk / ru / en / uz / ky) */
     protected function locale(Request $request): string
     {
-        return $request->header('Accept-Language') === 'kk' ? 'kk' : 'ru';
+        return app()->getLocale();
     }
 
     /** Может ли пользователь создавать уроки с ИИ в этом разделе */
@@ -48,6 +50,9 @@ class AiLessonController extends Controller
             ->where('course_sections.section_id', $sectionId)
             ->value('course_levels.course_id');
 
+        // Переводы в плане — на языки перевода этого курса
+        $this->service->useCourse($courseId ? (int) $courseId : null);
+
         return app(CourseLanguage::class)->forCourse($courseId);
     }
 
@@ -59,7 +64,7 @@ class AiLessonController extends Controller
         }
 
         $locale = $this->locale($request);
-        $langId = DB::table('languages')->where('lang_tag', $locale)->value('lang_id');
+        $langId = Language::forLocale($locale)->lang_id;
         $language = $this->sectionLanguage($request->section_id);
         $available = $this->service->availableTaskTypes($language);
 
@@ -75,7 +80,9 @@ class AiLessonController extends Controller
             ->get(['types_of_lessons.lesson_type_id', 'types_of_lessons.lesson_type_slug', 'types_of_lessons_lang.lesson_type_name']);
 
         return response()->json([
-            'language' => ['code' => $language['code'], 'name' => $language[$locale] ?? $language['code']],
+            'language' => ['code' => $language['code'], 'name' => $language[$locale] ?? $language['ru'] ?? $language['code']],
+            // Языки перевода курса — поля перевода в плане
+            'translation_langs' => $this->service->langs(),
             'task_types' => collect(array_keys(AiLessonService::TASK_TYPES))->map(fn ($slug) => [
                 'slug' => $slug,
                 'name' => $taskNames[$slug] ?? $slug,
@@ -257,7 +264,7 @@ class AiLessonController extends Controller
         $generation->total = $this->service->stepsTotal($plan, $brief);
         $generation->save();
 
-        GenerateAiLessonJob::dispatchAfterResponse($generation->generation_id);
+        GenerateAiLessonJob::start($generation->generation_id);
 
         return response()->json(['uuid' => $generation->uuid, 'total' => $generation->total], 200);
     }
@@ -281,6 +288,8 @@ class AiLessonController extends Controller
             'progress' => $generation->progress,
             'total' => $generation->total,
             'step' => $generation->step,
+            // Worker ещё не взял задание (занят другим уроком) — фронт пишет «в очереди»
+            'queued' => $generation->status === 'pending' && $generation->created_at->lt(now()->subSeconds(15)),
             'lesson_id' => $generation->lesson_id,
             'stages' => $this->service->stages($generation->plan, $generation->brief, (int) $generation->progress),
             'error' => $generation->status === 'failed' ? trans('auth.ai_lesson_failed') : null,

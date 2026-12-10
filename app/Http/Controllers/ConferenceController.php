@@ -58,7 +58,7 @@ class ConferenceController extends Controller
 
     public function get_attributes(Request $request)
     {
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         // Получаем текущего аутентифицированного пользователя
         $auth_user = auth()->user();
@@ -176,7 +176,7 @@ class ConferenceController extends Controller
 
     public function get_conference(Request $request)
     {
-        $language = Language::where('lang_tag', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
         $auth_user = auth()->user();
 
         if(!$this->schoolService->isAiSchoolDomain($auth_user->school_id)){
@@ -384,7 +384,7 @@ class ConferenceController extends Controller
 
     public function get_conference_tasks(Request $request){
         // Получаем язык из заголовка
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         $auth_user = auth()->user();
 

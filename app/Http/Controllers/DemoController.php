@@ -17,7 +17,7 @@ class DemoController extends Controller
 
     public function request(Request $request)
     {
-        $language = Language::where('lang_tag', '=', $request->lang)->first();
+        $language = Language::forLocale($request->lang);
 
         $validator = Validator::make($request->all(), [
             'name' => 'required|string|between:2,100',

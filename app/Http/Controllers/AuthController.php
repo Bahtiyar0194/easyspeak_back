@@ -72,7 +72,7 @@ class AuthController extends Controller
 
         $validator = Validator::make($request->all(), $stepRules);
 
-        app()->setLocale($request->lang);
+        app()->setLocale(\App\Http\Middleware\SetLocale::normalize($request->lang ?: $request->header('Accept-Language')));
 
         $language = $this->language($request->lang);
 
@@ -229,7 +229,7 @@ class AuthController extends Controller
             'lang' => 'required',
         ]);
 
-        app()->setLocale($request->lang);
+        app()->setLocale(\App\Http\Middleware\SetLocale::normalize($request->lang ?: $request->header('Accept-Language')));
 
         $language = $this->language($request->lang);
 
@@ -328,8 +328,7 @@ class AuthController extends Controller
     // Язык из запроса; неизвестный код — русский, а не ошибка 500
     private function language($tag)
     {
-        return Language::where('lang_tag', '=', $tag)->first()
-            ?? Language::where('lang_tag', '=', 'ru')->first();
+        return Language::forLocale($tag);
     }
 
     // Токен и домен школы для входа. Домен нужен фронту, чтобы запомнить школу
@@ -398,7 +397,7 @@ class AuthController extends Controller
             'lang' => 'required|string',
         ]);
 
-        app()->setLocale($request->lang);
+        app()->setLocale(\App\Http\Middleware\SetLocale::normalize($request->lang ?: $request->header('Accept-Language')));
 
         [$userIds, $via] = $this->pickTicket($request->ticket);
 
@@ -544,7 +543,7 @@ class AuthController extends Controller
 
         $validator = Validator::make($request->all(), $rules);
 
-        app()->setLocale($request->lang);
+        app()->setLocale(\App\Http\Middleware\SetLocale::normalize($request->lang ?: $request->header('Accept-Language')));
 
         if ($validator->fails()) {
             return response()->json($validator->errors(), 422);
@@ -874,7 +873,7 @@ class AuthController extends Controller
             'lang' => 'required|string'
         ]);
 
-        app()->setLocale($request->lang);
+        app()->setLocale(\App\Http\Middleware\SetLocale::normalize($request->lang ?: $request->header('Accept-Language')));
 
         // Достаем ID пользователя и СРАЗУ удаляем код из кэша (одноразовость)
         $payload = Cache::pull('auth_code_'.$request->code);

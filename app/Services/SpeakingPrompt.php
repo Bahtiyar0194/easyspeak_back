@@ -16,12 +16,15 @@ namespace App\Services;
 class SpeakingPrompt
 {
     // Языки, на которых ученик может говорить и получать объяснения
-    const SUPPORT = ['ru' => 'Russian', 'kk' => 'Kazakh'];
+    const SUPPORT = ['ru' => 'Russian', 'kk' => 'Kazakh', 'uz' => 'Uzbek (Latin script)', 'ky' => 'Kyrgyz', 'en' => 'English'];
 
     // Вопрос об уровне на языке ученика (язык курса понятен из урока)
     const LEVEL_QUESTION = [
         'ru' => 'Какой у тебя уровень: начальный, базовый, средний или продвинутый?',
         'kk' => 'Деңгейің қандай: бастапқы, базалық, орта әлде жоғары?',
+        'uz' => "Darajang qanday: boshlang'ich, asosiy, o'rta yoki yuqori?",
+        'ky' => 'Деңгээлиң кандай: баштапкы, базалык, орто же жогорку?',
+        'en' => 'What is your level: beginner, elementary, intermediate or advanced?',
     ];
 
     public function build(string $target, ?string $interface): string

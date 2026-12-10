@@ -38,7 +38,9 @@ return [
             'driver' => 'database',
             'table' => 'jobs',
             'queue' => 'default',
-            'retry_after' => 90,
+            // Больше самого долгого задания (урок ИИ — до 900 с, см.
+            // GenerateAiLessonJob::$timeout), иначе его запустят второй раз
+            'retry_after' => 960,
             'after_commit' => false,
         ],
 

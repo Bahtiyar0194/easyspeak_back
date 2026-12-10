@@ -47,12 +47,12 @@ class SpeakingController extends Controller
     public function languages(Request $request)
     {
         $codes = $this->learnerLanguageCodes();
-        $lang = $request->header('Accept-Language') === 'kk' ? 'kk' : 'ru';
+        $lang = app()->getLocale();
 
         return response()->json([
             'languages' => collect($codes)->map(fn ($code) => [
                 'code' => $code,
-                'name' => config("course_languages.$code.$lang", $code),
+                'name' => config("course_languages.$code.$lang", config("course_languages.$code.ru", $code)),
             ])->values(),
             'default' => $this->defaultLanguageCode($codes),
         ], 200);

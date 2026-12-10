@@ -57,7 +57,7 @@ class GroupInviteController extends Controller
             return response()->json(['reason' => 'invalid'], 404);
         }
 
-        $language = DB::table('languages')->where('lang_tag', app()->getLocale())->value('lang_id');
+        $language = \App\Models\Language::forLocale(app()->getLocale())->lang_id;
 
         $level = DB::table('course_levels')
             ->leftJoin('course_levels_lang', function ($join) use ($language) {

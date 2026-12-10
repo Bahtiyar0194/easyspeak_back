@@ -3,6 +3,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Sentence;
 use App\Models\SentenceTranslate;
+use App\Services\ContentLanguages;
 use App\Models\Language;
 use App\Models\UploadConfiguration;
 use App\Models\User;
@@ -25,7 +26,7 @@ class SentenceController extends Controller
 
     public function get_sentence_attributes(Request $request)
     {
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         $operators = Sentence::leftJoin('users', 'users.user_id', '=', 'sentences.operator_id')
         ->leftJoin('courses', 'sentences.course_id', '=', 'courses.course_id')
@@ -102,7 +103,7 @@ class SentenceController extends Controller
     public function get_sentences(Request $request)
     {
         // Получаем язык из заголовка
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         // Получаем параметры лимита на страницу
         $per_page = $request->per_page ? $request->per_page : 10;
@@ -201,7 +202,7 @@ class SentenceController extends Controller
     public function get_sentence(Request $request)
     {
         // Получаем язык из заголовка
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         $sentence = Sentence::leftJoin('courses', 'sentences.course_id', '=', 'courses.course_id')
         ->leftJoin('courses_lang', 'courses.course_id', '=', 'courses_lang.course_id')
@@ -238,6 +239,8 @@ class SentenceController extends Controller
             'languages.lang_tag'
         ) 
         ->where('sentences_translate.sentence_id', '=', $request->sentence_id)
+        // Только настоящие переводы — запасные копии в форму не попадают
+        ->where('sentences_translate.is_fallback', 0)
         ->get();
 
         $sentence->operator = $operator->only(['last_name', 'first_name', 'avatar']);
@@ -253,14 +256,14 @@ class SentenceController extends Controller
     public function add(Request $request)
     {
         // Получаем язык из заголовка
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         $rules = [
             'sentence' => 'required|string|between:1,500',
-            'sentence_kk' => 'required|string|between:1,500',
-            'sentence_ru' => 'required|string|between:1,500',
             'course_id' => 'required|numeric',
         ];
+        // Переводы — на языках курса (sentence_kk, sentence_ru, sentence_uz…)
+        $rules += ContentLanguages::rules((int) $request->course_id, 'sentence_', 'required|string|between:1,500');
         if($request['upload_new_sentence_audio_file'] == 'generate'){
             $rules['generate_new_sentence_audio_file'] = 'required|string';
         }
@@ -332,17 +335,7 @@ class SentenceController extends Controller
         $new_sentence->operator_id = $auth_user->user_id;
         $new_sentence->save();
 
-        $new_sentence_translate = new SentenceTranslate();
-        $new_sentence_translate->sentence_translate = trim(preg_replace('/\s+/', ' ', normalizeQuotes($request->sentence_kk)));
-        $new_sentence_translate->sentence_id = $new_sentence->sentence_id;
-        $new_sentence_translate->lang_id = 1;
-        $new_sentence_translate->save();
-
-        $new_sentence_translate = new SentenceTranslate();
-        $new_sentence_translate->sentence_translate = trim(preg_replace('/\s+/', ' ', normalizeQuotes($request->sentence_ru)));
-        $new_sentence_translate->sentence_id = $new_sentence->sentence_id;
-        $new_sentence_translate->lang_id = 2;
-        $new_sentence_translate->save();
+        ContentLanguages::saveFromRequest('sentences_translate', $new_sentence->sentence_id, (int) $new_sentence->course_id, $request, 'sentence_', 'sentence_translate', fn ($v) => trim(preg_replace('/\s+/', ' ', normalizeQuotes($v))));
 
         // $description = "Имя: {$new_user->last_name} {$new_user->first_name};\n E-Mail: {$request->email};\n Телефон: {$request->phone};\n Роли: " . implode(",", $role_names) . ".";
 
@@ -358,14 +351,13 @@ class SentenceController extends Controller
     public function update(Request $request)
     {
         // Получаем язык из заголовка
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         $rules = [
             'sentence' => 'required|string|between:1,500',
-            'sentence_kk' => 'required|string|between:1,500',
-            'sentence_ru' => 'required|string|between:1,500',
             'course_id' => 'required|numeric',
         ];
+        $rules += ContentLanguages::rules((int) $request->course_id, 'sentence_', 'required|string|between:1,500');
 
 
         if($request['upload_new_sentence_audio_file'] == 'generate'){
@@ -441,20 +433,7 @@ class SentenceController extends Controller
             $edit_sentence->operator_id = $auth_user->user_id;
             $edit_sentence->save();
 
-            SentenceTranslate::where('sentence_id', $edit_sentence->sentence_id)
-            ->delete();
-
-            $new_sentence_translate = new SentenceTranslate();
-            $new_sentence_translate->sentence_translate = trim(preg_replace('/\s+/', ' ', normalizeQuotes($request->sentence_kk)));
-            $new_sentence_translate->sentence_id = $edit_sentence->sentence_id;
-            $new_sentence_translate->lang_id = 1;
-            $new_sentence_translate->save();
-    
-            $new_sentence_translate = new SentenceTranslate();
-            $new_sentence_translate->sentence_translate = trim(preg_replace('/\s+/', ' ', normalizeQuotes($request->sentence_ru)));
-            $new_sentence_translate->sentence_id = $edit_sentence->sentence_id;
-            $new_sentence_translate->lang_id = 2;
-            $new_sentence_translate->save();
+            ContentLanguages::saveFromRequest('sentences_translate', $edit_sentence->sentence_id, (int) $edit_sentence->course_id, $request, 'sentence_', 'sentence_translate', fn ($v) => trim(preg_replace('/\s+/', ' ', normalizeQuotes($v))));
     
             // $description = "Имя: {$new_user->last_name} {$new_user->first_name};\n E-Mail: {$request->email};\n Телефон: {$request->phone};\n Роли: " . implode(",", $role_names) . ".";
     

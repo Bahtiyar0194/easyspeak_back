@@ -32,7 +32,7 @@ class ScheduleController extends Controller
 
     public function get_schedule_attributes(Request $request)
     {
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         $courses = Course::leftJoin('courses_lang', 'courses.course_id', '=', 'courses_lang.course_id')
         // Курсы платформы и своей школы (\App\Services\CourseAccess)
@@ -122,7 +122,7 @@ class ScheduleController extends Controller
         $auth_user = auth()->user();
         $for_dashboard = false;
 
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         $from = $request->filled('from') ? Carbon::parse($request->from) : null;
         $to = $request->filled('to') ? Carbon::parse($request->to) : null;
@@ -143,7 +143,7 @@ class ScheduleController extends Controller
         }
 
         $auth_user = auth()->user();
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         $counts = $this->scheduleService->getMonthCounts($request, $auth_user->user_id, $language->lang_id, (int) $request->year);
 
@@ -153,7 +153,7 @@ class ScheduleController extends Controller
     public function update(Request $request)
     {
         $auth_user = auth()->user();
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         $rules = [
             // Учителем можно назначить только сотрудника своей школы

@@ -2,38 +2,48 @@
 
 return [
     'wrong_current_password' => 'The current password is incorrect',
-
-    /*
-    |--------------------------------------------------------------------------
-    | Authentication Language Lines
-    |--------------------------------------------------------------------------
-    |
-    | The following language lines are used during authentication for various
-    | messages that we need to display to the user. You are free to modify
-    | these language lines according to your application's requirements.
-    |
-    */
-    'registration_title' => 'Registration',
-    'your_sponsor' => 'Your sponsor',
-
-    'failed' => 'These credentials do not match our records.',
-    'banned' => 'Your account is banned.',
-    'not_found' => 'Phone was not found',
-    'wrong_sms' => 'Wrong SMS code',
-    'user_already_exists' => 'A user with this phone is already registered',
+    'failed' => 'Incorrect E-Mail address or password.',
+    'banned' => 'Your account has been blocked.',
+    'not_found' => 'A user with this E-Mail address was not found in this school.',
+    'school_not_found' => 'A school with this domain address was not found.',
+    'already_been_invited' => 'A user with this email address has already been invited to this course.',
+    'wrong_recovery_code' => 'The password recovery code is incorrect.',
+    'password_was_previously_restored' => 'The password for this code has already been reset.',
+    'user_already_exists' => 'A user with this E-Mail is already registered in this school.',
+    'section_already_exists' => 'A section with this title already exists in this level.',
     'throttle' => 'Too many login attempts. Please try again in :seconds seconds.',
-    'task_type_not_for_language' => 'This task type does not suit the language of the course.',
-    'group_is_archived' => 'The group is archived. Restore it from the archive to edit it.',
-    'domain_format' => 'Latin letters and digits only, starting with a letter.',
+    'remove_at_least_one_letter_in_each_word' => 'Remove at least one letter from each word.',
+    'divide_each_word_into_syllables' => 'Divide each word into syllables.',
+    'specify_one_of_the_syllables_as_the_stress_in_each_word' => 'Click one syllable in each word to mark it as stressed.',
+    'you_cannot_delete_all_the_letters_in_a_word' => 'You cannot delete all the letters in a word.',
+    'remove_one_word_in_each_sentence' => 'You must remove one word from each sentence by clicking on it.',
+    'you_must_add_two_or_more_options_of_the_missing_words_for_each_sentence' => 'You must add two or more options for the missing words in each sentence.',
+    'you_cannot_remove_a_word_with_one_letter' => 'You cannot remove a one-letter word.',
+    'add_materials_in_each_sentence' => 'Add materials to each phrase.',
+    'you_are_not_a_member_of_group' => 'You are not a member of the group. Please contact the group administrator to get access.',
+    'rate_the_unverified_answers' => 'You must rate the unverified answers as "Correct" or "Incorrect".',
+    'please_comment_on_all_incorrect_answers' => 'You must leave a comment on all incorrect answers.',
+    'conference_has_already_ended' => 'The conference time has expired.',
+    'conference_has_not_started_yet' => 'Waiting for the conference to start...',
+    'date_should_be_no_earlier_or_no_later_than_two_days' => 'The date must be no earlier and no later than two days.',
+    'choose_a_voice' => 'Choose a voice to generate the audio file.',
+    'wrong_google_code' => 'Invalid or expired code from Google. Please try signing in again.',
+    'telegram' => [
+        'description' => 'Press the button below to sign in with Telegram',
+        'button' => 'Sign in with Telegram',
+        'script_error' => 'The Telegram API has not loaded yet. Please try again later.',
+    ],
+    'task_type_not_for_language' => 'This task type is not suitable for the course language being studied.',
+    'group_is_archived' => 'The group is archived. To change it, first restore the group from the archive.',
+    'domain_format' => 'Only Latin letters and numbers, starts with a letter.',
     'domain_taken' => 'This address is already taken.',
-    'pick_expired' => 'The school selection has expired. Please sign in again.',
-    'wrong_password' => 'Wrong password.',
-    'email_not_found' => 'No user with this E-Mail address was found.',
-    // Group invite link
-    'invite_invalid' => 'The invitation is no longer valid: the link was turned off or renewed. Ask the school for a new one.',
-    'invite_not_learner' => 'Only a learner can join a group by link.',
-    'invite_other_group' => 'You already study this level in the group ":group".',
-    'ai_lesson_plan_failed' => 'AI could not build the lesson plan. Try again or change the topic.',
-    'ai_lesson_failed' => 'Could not create the lesson. Try again: the part already created stays in the lesson draft.',
+    'pick_expired' => 'The school selection time has expired. Please sign in again.',
+    'wrong_password' => 'Incorrect password.',
+    'email_not_found' => 'A user with this E-Mail address was not found.',
+    'invite_invalid' => 'The invitation is invalid: the link was disabled or refreshed. Ask the school for a new one.',
+    'invite_not_learner' => 'Only a learner can join a group via link.',
+    'invite_other_group' => 'You are already studying this level in the group ":group".',
+    'ai_lesson_plan_failed' => 'AI could not create a lesson plan. Please try again or change the topic.',
+    'ai_lesson_failed' => 'Could not create the lesson. Please try again: the part already created was saved in the lesson draft.',
     'image_generation_failed' => 'Could not generate the image. Please try again.',
 ];

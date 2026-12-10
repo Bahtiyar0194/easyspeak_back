@@ -286,9 +286,14 @@ Route::group([
             Route::post('/copy/task/{task_id}', [\App\Http\Controllers\ContentCopyController::class, 'copy_task'])->middleware('course_access:view');
 
             Route::get('/manage/form_attributes', [CourseManageController::class, 'get_form_attributes']);
+            // Языки перевода курса для форм (по course_id / lesson_id / section_id)
+            Route::get('/manage/content_langs', [CourseManageController::class, 'content_langs']);
             Route::post('/manage/create', [CourseManageController::class, 'create_course']);
             Route::get('/manage/{course_slug}', [CourseManageController::class, 'get_course_for_edit'])->middleware('course_access:edit');
             Route::post('/manage/{course_slug}/update', [CourseManageController::class, 'update_course'])->middleware('course_access:edit');
+            // Перевод содержимого на новый язык курса (до /manage/{course_slug}/{level_slug})
+            Route::post('/manage/{course_slug}/translate', [CourseManageController::class, 'translate_content'])->middleware('course_access:edit')->middleware('throttle:10,1');
+            Route::get('/manage/{course_slug}/translate_status', [CourseManageController::class, 'translate_status'])->middleware('course_access:edit');
             Route::post('/manage/{course_slug}/add_level', [CourseManageController::class, 'add_level'])->middleware('course_access:edit');
             Route::post('/manage/{course_slug}/delete', [CourseManageController::class, 'delete_course'])->middleware('course_access:edit');
             Route::post('/manage/{course_slug}/publish', [CourseManageController::class, 'publish_course'])->middleware('course_access:edit');

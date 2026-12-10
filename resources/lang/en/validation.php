@@ -1,221 +1,310 @@
 <?php
 
 return [
-
-    /*
-    |--------------------------------------------------------------------------
-    | Validation Language Lines
-    |--------------------------------------------------------------------------
-    |
-    | The following language lines contain the default error messages used by
-    | the validator class. Some of these rules have multiple versions such
-    | as the size rules. Feel free to tweak each of these messages here.
-    |
-    */
-
-    'accepted' => 'The :attribute must be accepted.',
-    'active_url' => 'The :attribute is not a valid URL.',
-    'after' => 'The :attribute must be a date after :date.',
-    'after_or_equal' => 'The :attribute must be a date after or equal to :date.',
-    'alpha' => 'The :attribute may only contain letters.',
-    'alpha_dash' => 'The :attribute may only contain letters, numbers, dashes and underscores.',
-    'alpha_num' => 'The :attribute may only contain letters and numbers.',
-    'array' => 'The :attribute must be an array.',
-    'before' => 'The :attribute must be a date before :date.',
-    'before_or_equal' => 'The :attribute must be a date before or equal to :date.',
+    'accepted' => 'You must accept :attribute.',
+    'active_url' => 'The :attribute field contains an invalid URL.',
+    'after' => 'The :attribute field must be a date after :date.',
+    'after_or_equal' => 'The :attribute field must be a date after or equal to :date.',
+    'alpha' => 'The :attribute field may only contain letters.',
+    'alpha_dash' => 'The :attribute field may only contain letters, numbers, dashes, and underscores.',
+    'alpha_num' => 'The :attribute field may only contain letters and numbers.',
+    'array' => 'The :attribute field must be an array.',
+    'before' => 'The :attribute field must be a date before :date.',
+    'before_or_equal' => 'The :attribute field must be a date before or equal to :date.',
     'between' => [
-        'numeric' => 'The :attribute must be between :min and :max.',
-        'file' => 'The :attribute must be between :min and :max kilobytes.',
-        'string' => 'The :attribute must be between :min and :max characters.',
-        'array' => 'The :attribute must have between :min and :max items.',
+        'numeric' => 'The :attribute field must be between :min and :max.',
+        'file' => 'The file size in the :attribute field must be between :min and :max kilobytes.',
+        'string' => 'The number of characters in the :attribute field must be between :min and :max.',
+        'array' => 'The number of items in the :attribute field must be between :min and :max.',
     ],
     'boolean' => 'The :attribute field must be true or false.',
     'confirmed' => 'The :attribute confirmation does not match.',
-    'date' => 'The :attribute is not a valid date.',
-    'date_equals' => 'The :attribute must be a date equal to :date.',
-    'date_format' => 'The :attribute does not match the format :format.',
-    'different' => 'The :attribute and :other must be different.',
-    'digits' => 'The :attribute must be :digits digits.',
-    'digits_between' => 'The :attribute must be between :min and :max digits.',
-    'dimensions' => 'The :attribute has invalid image dimensions.',
+    'date' => 'The :attribute field is not a valid date.',
+    'date_equals' => 'The :attribute field must be a date equal to :date.',
+    'date_format' => 'The :attribute field does not match the format :format.',
+    'different' => 'The :attribute and :other fields must be different.',
+    'digits' => 'The :attribute field must be :digits digits.',
+    'digits_between' => 'The :attribute field must be between :min and :max digits.',
+    'dimensions' => 'The :attribute field has invalid image dimensions.',
     'distinct' => 'The :attribute field has a duplicate value.',
     'email' => 'The :attribute must be a valid email address.',
-    'ends_with' => 'The :attribute must end with one of the following: :values.',
+    'ends_with' => 'The :attribute field must end with one of the following values: :values',
     'exists' => 'The selected :attribute is invalid.',
-    'file' => 'The :attribute must be a file.',
-    'filled' => 'The :attribute field must have a value.',
+    'file' => 'The :attribute field must be a file.',
+    'filled' => 'The :attribute field is required.',
     'gt' => [
-        'numeric' => 'The :attribute must be greater than :value.',
-        'file' => 'The :attribute must be greater than :value kilobytes.',
-        'string' => 'The :attribute must be greater than :value characters.',
-        'array' => 'The :attribute must have more than :value items.',
+        'numeric' => 'The :attribute field must be greater than :value.',
+        'file' => 'The file size in the :attribute field must be greater than :value kilobytes.',
+        'string' => 'The number of characters in the :attribute field must be greater than :value.',
+        'array' => 'The number of items in the :attribute field must be greater than :value.',
     ],
     'gte' => [
-        'numeric' => 'The :attribute must be greater than or equal :value.',
-        'file' => 'The :attribute must be greater than or equal :value kilobytes.',
-        'string' => 'The :attribute must be greater than or equal :value characters.',
-        'array' => 'The :attribute must have :value items or more.',
+        'numeric' => 'The :attribute field must be :value or greater.',
+        'file' => 'The file size in the :attribute field must be :value kilobytes or greater.',
+        'string' => 'The number of characters in the :attribute field must be :value or greater.',
+        'array' => 'The number of items in the :attribute field must be :value or greater.',
     ],
-    'image' => 'The :attribute must be an image.',
+    'image' => 'The :attribute field must be an image.',
     'in' => 'The selected :attribute is invalid.',
     'in_array' => 'The :attribute field does not exist in :other.',
-    'integer' => 'The :attribute must be an integer.',
-    'ip' => 'The :attribute must be a valid IP address.',
-    'ipv4' => 'The :attribute must be a valid IPv4 address.',
-    'ipv6' => 'The :attribute must be a valid IPv6 address.',
-    'json' => 'The :attribute must be a valid JSON string.',
+    'integer' => 'The :attribute field must be an integer.',
+    'ip' => 'The :attribute field must be a valid IP address.',
+    'ipv4' => 'The :attribute field must be a valid IPv4 address.',
+    'ipv6' => 'The :attribute field must be a valid IPv6 address.',
+    'json' => 'The :attribute field must be a JSON string.',
     'lt' => [
-        'numeric' => 'The :attribute must be less than :value.',
-        'file' => 'The :attribute must be less than :value kilobytes.',
-        'string' => 'The :attribute must be less than :value characters.',
-        'array' => 'The :attribute must have less than :value items.',
+        'numeric' => 'The :attribute field must be less than :value.',
+        'file' => 'The file size in the :attribute field must be less than :value kilobytes.',
+        'string' => 'The number of characters in the :attribute field must be less than :value.',
+        'array' => 'The number of items in the :attribute field must be less than :value.',
     ],
     'lte' => [
-        'numeric' => 'The :attribute must be less than or equal :value.',
-        'file' => 'The :attribute must be less than or equal :value kilobytes.',
-        'string' => 'The :attribute must be less than or equal :value characters.',
-        'array' => 'The :attribute must not have more than :value items.',
+        'numeric' => 'The :attribute field must be :value or less.',
+        'file' => 'The file size in the :attribute field must be :value kilobytes or less.',
+        'string' => 'The number of characters in the :attribute field must be :value or less.',
+        'array' => 'The number of items in the :attribute field must be :value or less.',
     ],
     'max' => [
-        'numeric' => 'The :attribute may not be greater than :max.',
-        'file' => 'The :attribute may not be greater than :max kilobytes.',
-        'string' => 'The :attribute may not be greater than :max characters.',
-        'array' => 'The :attribute may not have more than :max items.',
+        'numeric' => 'The :attribute field cannot be greater than :max.',
+        'file' => 'The file size in the :attribute field cannot be greater than :max kilobytes.',
+        'string' => 'The number of characters in the :attribute field cannot exceed :max.',
+        'array' => 'The number of items in the :attribute field cannot exceed :max.',
     ],
-
-    // Эта кастомная валидация создана в Аpp/Providers/AppServiceProvider.php 
-    'max_mb' => 'The file may not be greater than :max_mb megabytes.',
-
-    'mimes' => 'The file of type must be a format: :values.',
-    'mimetypes' => 'The file of type must be a format: :values.',
+    'max_mb' => 'The file size cannot be greater than :max_mb megabyte(s).',
+    'mimes' => 'The file must be of type: :values.',
+    'mimetypes' => 'The file must be of type: :values.',
     'min' => [
-        'numeric' => 'The :attribute must be at least :min.',
-        'file' => 'The :attribute must be at least :min kilobytes.',
-        'string' => 'The :attribute must be at least :min characters.',
-        'array' => 'The :attribute must have at least :min items.',
+        'numeric' => 'The ":attribute" field must be at least :min.',
+        'file' => 'The ":attribute" file must be at least :min kilobytes.',
+        'string' => 'The ":attribute" field must be at least :min characters.',
+        'array' => 'The ":attribute" field must have at least :min items.',
     ],
-    'multiple_of' => 'The :attribute must be a multiple of :value.',
+    'multiple_of' => 'The :attribute field must be a multiple of :value',
     'not_in' => 'The selected :attribute is invalid.',
-    'not_regex' => 'The :attribute format is invalid.',
-    'numeric' => 'The :attribute must be a number.',
-    'password' => 'The password is incorrect.',
-    'present' => 'The :attribute field must be present.',
-    'regex' => 'The :attribute format is invalid.',
-    'required' => 'The :attribute field is required.',
-    'required_if' => 'The :attribute field is required',
-    'required_unless' => 'The :attribute field is required',
-    'required_with' => 'The :attribute field is required when :values is present.',
-    'required_with_all' => 'The :attribute field is required when :values are present.',
-    'required_without' => 'The :attribute field is required when :values is not present.',
-    'required_without_all' => 'The :attribute field is required when none of :values are present.',
-    'same' => 'The :attribute and :other must match.',
+    'not_regex' => 'The selected :attribute format is invalid.',
+    'numeric' => 'The ":attribute" field must be a number.',
+    'password' => 'Incorrect password.',
+    'present' => 'The ":attribute" field must be present.',
+    'regex' => 'The ":attribute" field format is invalid.',
+    'required' => 'Fill in the ":attribute" field',
+    'required_if' => 'Fill in the ":attribute" field',
+    'required_unless' => 'The ":attribute" field is required',
+    'required_with' => 'The ":attribute" field is required when :values is specified.',
+    'required_with_all' => 'The ":attribute" field is required when :values is specified.',
+    'required_without' => 'The ":attribute" field is required when :values is not specified.',
+    'required_without_all' => 'The ":attribute" field is required when none of :values is specified.',
+    'same' => 'The ":attribute" and ":other" fields must match.',
     'size' => [
-        'numeric' => 'The :attribute must be :size.',
-        'file' => 'The :attribute must be :size kilobytes.',
-        'string' => 'The :attribute must be :size characters.',
-        'array' => 'The :attribute must contain :size items.',
+        'numeric' => 'The ":attribute" field must be :size.',
+        'file' => 'The ":attribute" file size must be :size kilobytes.',
+        'string' => 'The ":attribute" field must be :size characters.',
+        'array' => 'The ":attribute" field must contain :size items.',
     ],
-    'starts_with' => 'The :attribute must start with one of the following: :values.',
-    'string' => 'The :attribute must be a string.',
-    'timezone' => 'The :attribute must be a valid zone.',
-    'unique' => 'The :attribute has already been taken.',
-    'uploaded' => 'The :attribute failed to upload.',
-    'url' => 'The :attribute format is invalid.',
-    'uuid' => 'The :attribute must be a valid UUID.',
-
-    /*
-    |--------------------------------------------------------------------------
-    | Custom Validation Language Lines
-    |--------------------------------------------------------------------------
-    |
-    | Here you may specify custom validation messages for attributes using the
-    | convention "attribute.rule" to name the lines. This makes it quick to
-    | specify a specific custom language line for a given attribute rule.
-    |
-    */
-
+    'starts_with' => 'The ":attribute" field must start with one of the following values: :values',
+    'string' => 'The ":attribute" field must be a string.',
+    'timezone' => 'The ":attribute" field must be a valid time zone.',
+    'unique' => 'The ":attribute" field with this value already exists.',
+    'uploaded' => 'The :attribute upload failed.',
+    'url' => 'The ":attribute" field must be a valid URL.',
+    'uuid' => 'The ":attribute" field must be a valid UUID.',
     'custom' => [
         'favicon_file' => [
-            'dimensions' => 'The width and height of the icon should be 192x192 pixels'
+            'dimensions' => 'The icon width and height must be 192x192 pixels',
         ],
         'school_domain' => [
-            'regex' => 'The domain must consist only of lowercase latin letters'
+            'regex' => 'The domain must contain only lowercase Latin letters with no spaces',
         ],
         'video_file' => [
-            'required_if' => 'Please, attach a video file',
+            'required' => 'Select a video file',
+            'required_if' => 'Select a video file',
         ],
         'selected_video_id' => [
-            'required_if' => 'Please, select a video file',
+            'required' => 'Select a video file',
+            'required_if' => 'Select a video file',
         ],
         'audio_file' => [
-            'required_if' => 'Please, attach an audio file',
+            'required' => 'Select an audio file',
+            'required_if' => 'Select an audio file',
         ],
         'selected_audio_id' => [
-            'required_if' => 'Please, select an audio file',
+            'required' => 'Select an audio file',
+            'required_if' => 'Select an audio file',
         ],
         'image_file' => [
-            'required_if' => 'Please, attach an image file',
+            'required' => 'Select an image file',
+            'required_if' => 'Select an image file',
         ],
         'selected_image_id' => [
-            'required_if' => 'Please, attach an image file',
+            'required' => 'Select an image file',
+            'required_if' => 'Select an image file',
         ],
         'roles_count' => [
             'min' => 'The number of user roles must be at least :min',
         ],
+        'levels' => [
+            'required' => 'Select at least one level',
+        ],
+        'conf_topic' => [
+            'required' => 'Enter the conference topic',
+        ],
         'course_id' => [
-            'required' => 'Choose a course',
+            'required' => 'Select a course',
+        ],
+        'level_id' => [
+            'required' => 'Select a category',
+        ],
+        'section_id' => [
+            'required' => 'Select a chapter',
+        ],
+        'lesson_id' => [
+            'required' => 'Select a lesson',
         ],
         'course_mentors_count' => [
-            'min' => 'Add mentors to this course',
+            'min' => 'Add curators to this course',
         ],
         'members_count' => [
             'min' => 'Add members to the group',
         ],
         'mentor_id' => [
-            'required' => 'Choose a mentor',
+            'required' => 'Select a curator',
+        ],
+        'group_category_id' => [
+            'required' => 'Select a group category',
         ],
         'task_answer' => [
-            'required' => 'Give an answer to the task',
-        ]
+            'required' => 'Provide an answer to the task',
+        ],
+        'words_count' => [
+            'min' => 'The minimum number of selected words must be :min',
+        ],
+        'generate_new_word_audio_file' => [
+            'required' => 'Generate an audio file for the word',
+        ],
+        'generate_edit_word_audio_file' => [
+            'required' => 'Generate an audio file for the word',
+        ],
+        'sentences_count' => [
+            'min' => 'The minimum number of selected phrases must be :min',
+        ],
+        'generate_new_sentence_audio_file' => [
+            'required' => 'Generate an audio file for the phrase',
+        ],
+        'generate_edit_sentence_audio_file' => [
+            'required' => 'Generate an audio file for the phrase',
+        ],
+        'sections_count' => [
+            'min' => 'The minimum number of created sections must be :min',
+        ],
+        'seconds_per_word' => [
+            'required' => 'Specify the number of seconds allotted to find each word',
+        ],
+        'seconds_per_sentence' => [
+            'required' => 'Specify the number of seconds allotted to find each phrase',
+        ],
+        'seconds_per_section' => [
+            'required' => 'Specify the number of seconds allotted to find each section',
+        ],
+        'seconds_per_question' => [
+            'required' => 'Specify the number of seconds allotted to answer each question',
+        ],
+        'start_date' => [
+            'after_or_equal' => 'The schedule start date must be today or later.',
+        ],
     ],
-
-    /*
-    |--------------------------------------------------------------------------
-    | Custom Validation Attributes
-    |--------------------------------------------------------------------------
-    |
-    | The following language lines are used to swap our attribute placeholder
-    | with something more reader friendly such as "E-Mail Address" instead
-    | of "email". This simply helps us make our message more expressive.
-    |
-    */
-
     'attributes' => [
-        'school_name'           => 'school name',
-        'school_domain'         => 'school domain',
-        'course_name'           => 'course name',
-        'course_description'    => 'course description',
-        'course_content'        => 'course content',
-        'course_category_id'    => 'course category',
-        'course_lang_id'        => 'course language',
-        'level_type_id'         => 'course level',
-        'author_id'             => 'course author',
-        'course_cost'           => 'course cost',
-        'course_poster_file'    => 'course poster',
-        'new_course_poster_file' => 'course poster',
-        'review'                => 'review',
-
-        'file_name'             => 'file name',
-        'video_name'            => 'video name',
-        'audio_name'            => 'audio name',
-
-        'lesson_name'           => 'lesson name',
-        'lesson_description'    => 'lesson description',
-
-        'task_name'             => 'Task name',
-        'task_description'      => 'Task description',
-
-        'group_name'            => 'Group name',
+        'name' => 'Name',
+        'username' => 'Username',
+        'email' => 'E-Mail address',
+        'school_email' => 'School E-Mail address',
+        'first_name' => 'First name',
+        'last_name' => 'Last name',
+        'login' => 'Login',
+        'iin' => 'IIN',
+        'password' => 'Password',
+        'password_confirmation' => 'Password confirmation',
+        'school_name' => 'School name',
+        'full_school_name' => 'Full school name',
+        'school_domain' => 'School domain name',
+        'bin' => 'BIN/IIN',
+        'fact_address' => 'Actual address',
+        'legal_address' => 'Legal address',
+        'recovery_code' => 'Password recovery code',
+        'start_date' => 'Schedule start date',
+        'start_time' => 'Lesson start time',
+        'partner_name' => 'Organization name',
+        'partner_org_name' => 'Full organization name',
+        'partner_bin' => 'Organization BIN',
+        'partner_email' => 'Organization E-Mail',
+        'partner_phone' => 'Organization phone',
+        'organization_id' => 'Organization name',
+        'service_title' => 'Service name',
+        'service_description' => 'Service description',
+        'category_id' => 'Category',
+        'current_password' => 'Current password',
+        'course_name' => 'Course name',
+        'course_description' => 'Course description',
+        'course_content' => 'Full course description',
+        'course_category_id' => 'Course category',
+        'course_lang_id' => 'Course language',
+        'level_type_id' => 'Course completion level',
+        'section_name' => 'Chapter name',
+        'author_id' => 'Course author',
+        'course_cost' => 'Course price',
+        'course_poster_file' => 'Course cover',
+        'new_course_poster_file' => 'Course cover',
+        'review' => 'Review',
+        'word' => 'Word',
+        'transcription' => 'Word transcription',
+        'word_kk' => 'Kazakh translation of the word',
+        'word_ru' => 'Russian translation of the word',
+        'sentence' => 'Phrase',
+        'sentence_kk' => 'Kazakh translation of the phrase',
+        'sentence_ru' => 'Russian translation of the phrase',
+        'lesson_name' => 'Lesson name',
+        'lesson_description' => 'Lesson description',
+        'lesson_type_id' => 'Lesson type',
+        'lesson_price' => 'Price per lesson',
+        'annotation' => 'Annotation',
+        'file_name' => 'File name',
+        'video_name' => 'Video name',
+        'audio_name' => 'Audio name',
+        'image_name' => 'Image name',
+        'task_name' => 'Task name',
+        'task_name_kk' => 'Task name in Kazakh',
+        'task_name_ru' => 'Task name in Russian',
+        'task_slug' => 'Task name in the primary language',
+        'task_description' => 'Task description',
+        'group_name' => 'Group name',
+        'flat' => 'Apartment',
+        'house' => 'House/building no.',
+        'street' => 'Street, neighborhood',
+        'city' => 'City',
+        'region' => 'Region',
+        'country' => 'Country',
+        'address' => 'Address',
+        'phone' => 'Phone',
+        'phone_additional' => 'Additional phone',
+        'mobile' => 'Mobile number',
+        'age' => 'Age',
+        'sex' => 'Sex',
+        'gender' => 'Gender',
+        'day' => 'Day',
+        'month' => 'Month',
+        'year' => 'Year',
+        'hour' => 'Hour',
+        'minute' => 'Minute',
+        'second' => 'Second',
+        'title' => 'Title',
+        'content' => 'Content',
+        'description' => 'Description',
+        'excerpt' => 'Excerpt',
+        'date' => 'Date',
+        'time' => 'Time',
+        'available' => 'Available',
+        'size' => 'Size',
+        'seconds_per_word' => 'Number of seconds allowed to find each word',
+        'seconds_per_sentence' => 'Number of seconds allowed to find each phrase',
+        'seconds_per_section' => 'Number of seconds allowed to find each section',
+        'seconds_per_question' => 'Number of seconds allowed to answer each question',
     ],
-
 ];

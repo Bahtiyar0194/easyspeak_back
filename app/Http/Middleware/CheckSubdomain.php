@@ -30,7 +30,7 @@ class CheckSubdomain
         $parts = explode('.', $host);
 
         if($request->header('Accept-Language')){
-            $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+            $language = Language::forLocale($request->header('Accept-Language'));
         }
         else{
             $language = Language::where('lang_tag', '=', 'ru')->first();

@@ -38,7 +38,7 @@ class GroupController extends Controller
 
     public function get_group_attributes(Request $request)
     {
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         $courses = Course::leftJoin('courses_lang', 'courses.course_id', '=', 'courses_lang.course_id')
         // Курсы платформы и своей школы (\App\Services\CourseAccess)
@@ -143,7 +143,7 @@ class GroupController extends Controller
 
     public function get_groups(Request $request)
     {
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
         $per_page = $request->per_page ? $request->per_page : 10;
         // Получаем параметры сортировки
         $sortKey = $request->input('sort_key', 'created_at');  // Поле для сортировки по умолчанию
@@ -321,7 +321,7 @@ class GroupController extends Controller
     {
         $auth_user = auth()->user();
 
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         if (!$this->groupInUserSchool($request->group_id)) {
             return response()->json(['message' => 'Not found'], 404);
@@ -451,7 +451,7 @@ class GroupController extends Controller
 
     public function create(Request $request)
     {
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
         $rules = [];
 
         if ($request->step == 1) {
@@ -690,7 +690,7 @@ class GroupController extends Controller
 
     public function update(Request $request)
     {
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
         $rules = [];
 
         if (!$this->groupInUserSchool($request->group_id)) {

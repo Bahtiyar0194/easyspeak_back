@@ -18,7 +18,7 @@ class OperationController extends Controller
 
     public function get_operation_attributes(Request $request)
     {
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         $operation_types = OperationType::leftJoin('types_of_operations_lang', 'types_of_operations_lang.operation_type_id', '=', 'types_of_operations.operation_type_id')
             ->select(
@@ -38,7 +38,7 @@ class OperationController extends Controller
 
     public function get_operations(Request $request)
     {
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
         $per_page = $request->per_page ? $request->per_page : 10;
         // Получаем параметры сортировки
         $sortKey = $request->input('sort_key', 'created_at');  // Поле для сортировки по умолчанию
@@ -98,7 +98,7 @@ class OperationController extends Controller
 
     public function get_operation(Request $request)
     {
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
         $operation = UserOperation::leftJoin('types_of_operations', 'types_of_operations.operation_type_id', '=', 'user_operations.operation_type_id')
             ->leftJoin('types_of_operations_lang', 'types_of_operations_lang.operation_type_id', '=', 'types_of_operations.operation_type_id')
             ->leftJoin('users as operator', 'user_operations.operator_id', '=', 'operator.user_id')

@@ -76,8 +76,7 @@ class SchoolCoursesController extends Controller
     /** Активные группы школы на уровнях курсов EasySpeak */
     protected function activePlatformGroups($schoolId, Request $request): array
     {
-        $language = Language::where('lang_tag', $request->header('Accept-Language'))->first()
-            ?? Language::first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         return DB::table('groups')
             ->join('users as mentor', 'mentor.user_id', '=', 'groups.mentor_id')

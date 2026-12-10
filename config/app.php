@@ -85,6 +85,10 @@ return [
 
     'locale' => 'ru',
 
+    // Языки интерфейса (App\Http\Middleware\SetLocale) — те же, что в таблице
+    // languages. Переводы содержимого — на языках курса, см. App\Services\ContentLanguages
+    'locales' => ['kk', 'ru', 'en', 'uz', 'ky'],
+
     /*
     |--------------------------------------------------------------------------
     | Application Fallback Locale

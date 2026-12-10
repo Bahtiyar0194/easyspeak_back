@@ -49,7 +49,7 @@ class TaskController extends Controller
 
     public function get_task_attributes(Request $request)
     {
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
     
         $all_task_types = TaskType::leftJoin('types_of_tasks_lang', 'types_of_tasks.task_type_id', '=', 'types_of_tasks_lang.task_type_id')
         ->select(
@@ -233,7 +233,7 @@ class TaskController extends Controller
 
     public function get_lesson_tasks(Request $request){
         // Получаем язык из заголовка
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
         return response()->json($this->taskService->getLessonTasks($request->lesson_id, $language, true), 200);
     }
 
@@ -305,7 +305,7 @@ class TaskController extends Controller
     public function get_task_results(Request $request)
     {
         // Получаем язык из заголовка
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
     
         // Получаем текущего аутентифицированного пользователя
         $auth_user = auth()->user();

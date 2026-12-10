@@ -69,17 +69,8 @@ class TaskService
         $new_task->sort_num = $tasks_count + 1;
         $new_task->save();
 
-        $new_task_lang = new TaskLang();
-        $new_task_lang->task_name = $request->task_name_kk;
-        $new_task_lang->task_id = $new_task->task_id;
-        $new_task_lang->lang_id = 1;
-        $new_task_lang->save();
-
-        $new_task_lang = new TaskLang();
-        $new_task_lang->task_name = $request->task_name_ru;
-        $new_task_lang->task_id = $new_task->task_id;
-        $new_task_lang->lang_id = 2;
-        $new_task_lang->save();
+        // Заголовок задания — на языках курса (task_name_kk, task_name_ru, task_name_uz…)
+        \App\Services\ContentLanguages::saveFromRequest('tasks_lang', $new_task->task_id, \App\Services\ContentLanguages::courseIdForLesson($new_task->lesson_id), $request, 'task_name_', 'task_name');
 
         return $new_task;
     }
@@ -93,20 +84,7 @@ class TaskService
         $edit_task->operator_id = auth()->user()->user_id;
         $edit_task->save();
 
-        TaskLang::where('task_id', $edit_task->task_id)
-        ->delete();
-
-        $new_task_lang = new TaskLang();
-        $new_task_lang->task_name = $request->task_name_kk;
-        $new_task_lang->task_id = $edit_task->task_id;
-        $new_task_lang->lang_id = 1;
-        $new_task_lang->save();
-
-        $new_task_lang = new TaskLang();
-        $new_task_lang->task_name = $request->task_name_ru;
-        $new_task_lang->task_id = $edit_task->task_id;
-        $new_task_lang->lang_id = 2;
-        $new_task_lang->save();
+        \App\Services\ContentLanguages::saveFromRequest('tasks_lang', $edit_task->task_id, \App\Services\ContentLanguages::courseIdForLesson($edit_task->lesson_id), $request, 'task_name_', 'task_name');
 
         LessonProgressJob::dispatch();
 
@@ -620,8 +598,13 @@ class TaskService
     public function findTask($task_id){
         $find_task = Task::findOrFail($task_id);
 
-        $task_langs = TaskLang::where('task_id', '=', $find_task->task_id)
-        ->get();
+        // Для формы правки — только настоящие заголовки, с тегом языка
+        $task_langs = TaskLang::leftJoin('languages', 'languages.lang_id', '=', 'tasks_lang.lang_id')
+        ->where('tasks_lang.task_id', '=', $find_task->task_id)
+        ->where('tasks_lang.is_fallback', 0)
+        ->orderBy('tasks_lang.lang_id')
+        ->get(['tasks_lang.*', 'languages.lang_tag']);
+        $find_task->translation_langs = \App\Services\ContentLanguages::tagsForCourse(\App\Services\ContentLanguages::courseIdForLesson($find_task->lesson_id));
 
         $find_task->langs = $task_langs;
         $find_task->task_result = $this->getTaskResult($find_task->task_id, auth()->user()->user_id); 

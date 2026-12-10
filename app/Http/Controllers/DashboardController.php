@@ -36,7 +36,7 @@ class DashboardController extends Controller
     {
         $auth_user = auth()->user();
 
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         $dashboard = new \stdClass();
 

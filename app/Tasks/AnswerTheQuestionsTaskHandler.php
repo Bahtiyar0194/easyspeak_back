@@ -91,7 +91,7 @@ class AnswerTheQuestionsTaskHandler extends TaskHandler
         // Экзаменатор изучаемого языка курса (а не всегда английского)
         $courseLanguage = app(\App\Services\CourseLanguage::class)->forTask($task->task_id);
         // Комментарий — на языке интерфейса ученика
-        $commentLanguage = $request->header('Accept-Language') === 'kk' ? 'Kazakh' : 'Russian';
+        $commentLanguage = \App\Services\ContentLanguages::aiName(app()->getLocale());
         $grades = $this->aiAnswerChecker->checkMany($to_ai, $courseLanguage['en'], $commentLanguage);
 
         $task_result = [];

@@ -38,7 +38,7 @@ class PaymentController extends Controller
 
     public function get_attributes(Request $request)
     {
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         $plans = SubscriptionPlanType::leftJoin('types_of_subscription_plans_lang', 'types_of_subscription_plans.subscription_plan_id', '=', 'types_of_subscription_plans_lang.subscription_plan_id')
         ->select(
@@ -95,7 +95,7 @@ class PaymentController extends Controller
             return response()->json(['message' => 'Forbidden'], 403);
         }
 
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         $per_page = min(max((int) ($request->per_page ?: 10), 1), 100);
         // Сортировка: только разрешённые поля; по умолчанию — новые сверху
@@ -232,7 +232,7 @@ class PaymentController extends Controller
 
     public function school_handle(Request $request)
     {
-        $language = Language::where('lang_tag', '=', $request->lang)->first();
+        $language = Language::forLocale($request->lang);
 
         $rules = [];
 
@@ -388,7 +388,7 @@ class PaymentController extends Controller
 
     public function lesson_handle(Request $request)
     {
-        $language = Language::where('lang_tag', '=', $request->lang)->first();
+        $language = Language::forLocale($request->lang);
 
         $rules = [];
 
@@ -528,7 +528,7 @@ class PaymentController extends Controller
 
     public function level_handle(Request $request)
     {
-        $language = Language::where('lang_tag', '=', $request->lang)->first();
+        $language = Language::forLocale($request->lang);
 
         $rules = [];
 

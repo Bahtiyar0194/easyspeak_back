@@ -168,7 +168,7 @@ class GroupInvite
         $levelName = DB::table('course_levels_lang')
             ->join('languages', 'languages.lang_id', '=', 'course_levels_lang.lang_id')
             ->where('course_levels_lang.level_id', $group->level_id)
-            ->where('languages.lang_tag', app()->getLocale())
+            ->where('languages.lang_id', \App\Models\Language::forLocale(app()->getLocale())->lang_id)
             ->value('course_levels_lang.level_name')
             ?? DB::table('course_levels_lang')->where('level_id', $group->level_id)->value('level_name');
 

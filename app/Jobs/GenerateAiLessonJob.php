@@ -14,21 +14,58 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 
 /**
- * Создание урока по утверждённому плану. Запускается после ответа браузеру
- * (dispatchAfterResponse) — не нужен постоянно работающий queue:work.
+ * Создание урока по утверждённому плану. Идёт в отдельной очереди «ai»
+ * (свой worker: php artisan queue:work --queue=ai --timeout=900 --tries=1),
+ * чтобы долгие уроки не задерживали Telegram и видео. Без очереди
+ * (QUEUE_CONNECTION=sync) — после ответа браузеру, см. start().
  * Ход пишется в ai_lesson_generations, фронт опрашивает статус
  */
 class GenerateAiLessonJob implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
+    public const QUEUE = 'ai';
+
     public $timeout = 900;
+
+    // Повтор создал бы второй урок — упавшее задание только помечаем
+    public $tries = 1;
 
     protected $generationId;
 
     public function __construct(int $generationId)
     {
         $this->generationId = $generationId;
+        $this->onQueue(self::QUEUE);
+    }
+
+    /** Поставить в очередь; без очереди — выполнить после ответа браузеру */
+    public static function start(int $generationId): void
+    {
+        if (config('queue.default') === 'sync') {
+            self::dispatchAfterResponse($generationId);
+        } else {
+            self::dispatch($generationId);
+        }
+    }
+
+    /**
+     * Worker убит или вышел за $timeout — handle() не дошёл до catch.
+     * Помечаем генерацию упавшей, иначе методист ждёт вечно
+     */
+    public function failed(\Throwable $e): void
+    {
+        $generation = AiLessonGeneration::find($this->generationId);
+        if (!$generation || in_array($generation->status, ['done', 'failed'], true)) {
+            return;
+        }
+
+        \Log::error('AI lesson job failed', ['id' => $generation->generation_id, 'error' => $e->getMessage()]);
+        $generation->status = 'failed';
+        $generation->error = mb_substr($e->getMessage(), 0, 1000);
+        $generation->save();
+
+        $this->notify($generation);
     }
 
     /** Метка «окно создания открыто» (её ставит опрос статуса) */

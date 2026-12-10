@@ -30,7 +30,7 @@ class MediaController extends Controller
     }
 
     public function get_attributes(Request $request){    
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         $totalDiskSpace = disk_total_space("/");
         $freeDiskSpace = disk_free_space("/");
@@ -64,7 +64,7 @@ class MediaController extends Controller
     }
 
     public function get_files(Request $request){
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         // Получаем параметры лимита на страницу
         $per_page = $request->per_page ? $request->per_page : 10;
@@ -148,7 +148,7 @@ class MediaController extends Controller
 
     public function get_file_info(Request $request)
     {
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         $file = MediaFile::leftJoin('types_of_materials', 'files.material_type_id', '=', 'types_of_materials.material_type_id')
         ->leftJoin('types_of_materials_lang', 'types_of_materials.material_type_id', '=', 'types_of_materials_lang.material_type_id')

@@ -29,7 +29,7 @@ class UserController extends Controller
 
     public function get_roles(Request $request)
     {
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         $roles = DB::table('types_of_user_roles')
             ->leftJoin('types_of_user_roles_lang', 'types_of_user_roles.role_type_id', '=', 'types_of_user_roles_lang.role_type_id')
@@ -47,7 +47,7 @@ class UserController extends Controller
     public function get_user_attributes(Request $request)
     {
         // Получаем язык по заголовку Accept-Language
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         // Получаем текущего аутентифицированного пользователя
         $auth_user = auth()->user();
@@ -157,7 +157,7 @@ class UserController extends Controller
     public function get_users(Request $request)
     {
         // Получаем язык из заголовка
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         // Получаем текущего аутентифицированного пользователя
         $auth_user = auth()->user();
@@ -310,7 +310,7 @@ class UserController extends Controller
             ->first();
 
         // Получаем язык из заголовка
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         // Получаем текущего аутентифицированного пользователя
         $auth_user = auth()->user();
@@ -373,7 +373,7 @@ class UserController extends Controller
     public function invite_user(Request $request)
     {
         // Получаем язык из заголовка
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         // Получаем текущего аутентифицированного пользователя
         $auth_user = auth()->user();

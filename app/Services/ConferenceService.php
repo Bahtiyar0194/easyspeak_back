@@ -236,7 +236,7 @@ class ConferenceService
         $openFrom = Carbon::now()->addMinutes(config('app.conference_before_minutes'));
 
         if(!$this->schoolService->isAiSchoolDomain($auth_user->school_id)){
-            $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+            $language = Language::forLocale($request->header('Accept-Language'));
 
             $query = Conference::leftJoin('groups', 'conferences.group_id', '=', 'groups.group_id')
             ->leftJoin('group_members', 'groups.group_id', '=', 'group_members.group_id')
@@ -283,7 +283,7 @@ class ConferenceService
     }
 
     public function getCurrentConferences($request){
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         // Получаем текущего аутентифицированного пользователя
         $auth_user = auth()->user();

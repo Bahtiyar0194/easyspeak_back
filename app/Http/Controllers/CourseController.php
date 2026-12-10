@@ -61,7 +61,7 @@ class CourseController extends Controller
 
     public function get_levels(Request $request)
     {
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         $course = $this->courseService->getCourse($request->course_slug, $language->lang_id);
 
@@ -138,7 +138,7 @@ class CourseController extends Controller
 
     public function get_level(Request $request)
     {
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         $auth_user = auth()->user();
 
@@ -212,7 +212,7 @@ class CourseController extends Controller
     }
 
     public function get_section(Request $request){
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         $auth_user = auth()->user();
 
@@ -283,7 +283,7 @@ class CourseController extends Controller
     }
 
     public function get_lesson(Request $request){
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         $data = new \stdClass();
 
@@ -354,7 +354,7 @@ class CourseController extends Controller
     }
 
     public function get_material_types(Request $request){
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         $all_material_types = MaterialType::leftJoin('types_of_materials_lang', 'types_of_materials.material_type_id', '=', 'types_of_materials_lang.material_type_id')
         ->select(
@@ -379,7 +379,7 @@ class CourseController extends Controller
     }
 
     public function get_lesson_types(Request $request){
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         $lesson_types = LessonType::leftJoin('types_of_lessons_lang', 'types_of_lessons.lesson_type_id', '=', 'types_of_lessons_lang.lesson_type_id')
         ->where('types_of_lessons_lang.lang_id', '=', $language->lang_id)
@@ -395,7 +395,7 @@ class CourseController extends Controller
 
     public function add_section(Request $request)
     {
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         // Валидация входных данных
         $validator = Validator::make($request->all(), [
@@ -435,7 +435,7 @@ class CourseController extends Controller
 
     public function add_lesson(Request $request)
     {
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
         
         // Валидация входных данных
         $validator = Validator::make($request->all(), [
@@ -820,7 +820,7 @@ class CourseController extends Controller
 
     public function get_courses_structure(Request $request)
     {
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         $courses = $this->courseService->getCourses($request);
 
@@ -851,7 +851,7 @@ class CourseController extends Controller
 
     public function get_grade(Request $request)
     {
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         // получаем пользователя по ID
         $user = User::findOrFail($request->user_id);
@@ -927,7 +927,7 @@ class CourseController extends Controller
     }
 
     public function get_level_grade(Request $request){
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         $level = new \stdClass();
 
@@ -986,7 +986,7 @@ class CourseController extends Controller
     }
 
     public function get_lesson_grade(Request $request){
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         $lesson = Lesson::findOrFail($request->lesson_id);
 
@@ -1028,7 +1028,7 @@ class CourseController extends Controller
 
         app()->setLocale($request->lang);
 
-        $language = Language::where('lang_tag', '=', $request->lang)->first();
+        $language = Language::forLocale($request->lang);
 
         if ($validator->fails()) {
             return response()->json($validator->errors(), 422);

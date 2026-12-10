@@ -69,6 +69,78 @@ class AiLessonService
     const TTS_SERVICE = 'elevenlabs';
     const TTS_MODEL = 'eleven_v3';
 
+    // «Слова урока» — название категории словаря урока на каждом языке
+    const LESSON_WORDS = [
+        'kk' => 'Сабақ сөздері',
+        'ru' => 'Слова урока',
+        'en' => 'Lesson words',
+        'uz' => "Dars so'zlari",
+        'ky' => 'Сабактын сөздөрү',
+    ];
+
+    /**
+     * Языки перевода курса (теги). Переводы в плане — поля с этими ключами:
+     * слово {"word", "kk", "ru", …}, заголовок задания {"title", "title_kk", "title_ru", …}
+     */
+    protected $langs = ['kk', 'ru'];
+
+    public function useCourse(?int $courseId): self
+    {
+        $this->langs = ContentLanguages::tagsForCourse($courseId);
+
+        return $this;
+    }
+
+    public function langs(): array
+    {
+        return $this->langs;
+    }
+
+    /** Переводы элемента плана по языкам курса: [tag => текст] */
+    protected function trPick(array $src, int $max, callable $str, string $prefix = ''): array
+    {
+        $out = [];
+        foreach ($this->langs as $tag) {
+            $out[$prefix . $tag] = $str($src[$prefix . $tag] ?? '', $max);
+        }
+
+        return $out;
+    }
+
+    /** Есть ли пустой перевод у элемента */
+    protected function trMissing(array $item, string $prefix = ''): bool
+    {
+        foreach ($this->langs as $tag) {
+            if (trim((string) ($item[$prefix . $tag] ?? '')) === '') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Поля переводов для образца JSON в промпте: "kk":"...","ru":"..." */
+    protected function trJson(string $prefix = ''): string
+    {
+        return implode(',', array_map(fn ($t) => '"' . $prefix . $t . '":"..."', $this->langs));
+    }
+
+    /** "kk" — Kazakh (Cyrillic script), "ru" — Russian */
+    protected function trNames(string $prefix = ''): string
+    {
+        return implode(', ', array_map(fn ($t) => '"' . $prefix . $t . '" — ' . ContentLanguages::aiName($t), $this->langs));
+    }
+
+    /** Язык служебных названий (урок, материал): язык методиста, если он есть в курсе, иначе русский / первый язык курса */
+    protected function mainLang(?string $locale): string
+    {
+        if ($locale && in_array($locale, $this->langs, true)) {
+            return $locale;
+        }
+
+        return in_array('ru', $this->langs, true) ? 'ru' : $this->langs[0];
+    }
+
     /** Типы заданий, доступные для языка курса */
     public function availableTaskTypes(array $language): array
     {
@@ -145,7 +217,7 @@ class AiLessonService
             ->pluck('lessons.lesson_name')
             ->all();
 
-        $interface = $locale === 'kk' ? 'Kazakh' : 'Russian';
+        $interface = ContentLanguages::aiName($locale);
         $list = fn ($a) => $a ? '- ' . implode("\n- ", $a) : '(none)';
         $system = "You help a methodologist plan the next lesson of a {$language['en']} course (CEFR {$cefr}).\n"
             . "Section: \"{$section->section_name}\".\n"
@@ -243,28 +315,30 @@ class AiLessonService
         };
         $empty = fn ($v) => trim((string) $v) === '';
 
+        $tr = fn ($item, $prefix = '') => array_intersect_key($item, array_flip(array_map(fn ($t) => $prefix . $t, $this->langs)));
+
         foreach ($plan['words'] as $i => $w) {
-            if ($empty($w['ru']) || $empty($w['kk'])) {
-                $add("w$i", ['kind' => 'word', 'text' => $w['word'], 'ru' => $w['ru'], 'kk' => $w['kk']], ['words', $i]);
+            if ($this->trMissing($w)) {
+                $add("w$i", ['kind' => 'word', 'text' => $w['word']] + $tr($w), ['words', $i]);
             }
         }
         foreach ($plan['phrases'] as $i => $p) {
-            if ($empty($p['ru']) || $empty($p['kk'])) {
-                $add("p$i", ['kind' => 'phrase', 'text' => $p['phrase'], 'ru' => $p['ru'], 'kk' => $p['kk']], ['phrases', $i]);
+            if ($this->trMissing($p)) {
+                $add("p$i", ['kind' => 'phrase', 'text' => $p['phrase']] + $tr($p), ['phrases', $i]);
             }
         }
         foreach ($plan['tasks'] as $i => $t) {
-            if ($empty($t['title']) || $empty($t['title_ru']) || $empty($t['title_kk'])) {
-                $add("t$i", ['kind' => 'task', 'type' => $t['type'], 'title' => $t['title'], 'title_ru' => $t['title_ru'], 'title_kk' => $t['title_kk']], ['tasks', $i]);
+            if ($empty($t['title']) || $this->trMissing($t, 'title_')) {
+                $add("t$i", ['kind' => 'task', 'type' => $t['type'], 'title' => $t['title']] + $tr($t, 'title_'), ['tasks', $i]);
             }
             foreach ($t['sections'] ?? [] as $si => $sec) {
                 foreach ($sec['words'] as $wi => $w) {
-                    if ($empty($w['ru']) || $empty($w['kk'])) {
-                        $add("s{$i}_{$si}_{$wi}", ['kind' => 'word', 'text' => $w['word'], 'ru' => $w['ru'], 'kk' => $w['kk']], ['tasks', $i, 'sections', $si, 'words', $wi]);
+                    if ($this->trMissing($w)) {
+                        $add("s{$i}_{$si}_{$wi}", ['kind' => 'word', 'text' => $w['word']] + $tr($w), ['tasks', $i, 'sections', $si, 'words', $wi]);
                     }
                 }
-                if ($empty($sec['extra']['ru']) || $empty($sec['extra']['kk'])) {
-                    $add("e{$i}_{$si}", ['kind' => 'word', 'text' => $sec['extra']['word'], 'ru' => $sec['extra']['ru'], 'kk' => $sec['extra']['kk']], ['tasks', $i, 'sections', $si, 'extra']);
+                if ($this->trMissing($sec['extra'])) {
+                    $add("e{$i}_{$si}", ['kind' => 'word', 'text' => $sec['extra']['word']] + $tr($sec['extra']), ['tasks', $i, 'sections', $si, 'extra']);
                 }
             }
         }
@@ -275,9 +349,9 @@ class AiLessonService
         $target = $language['en'] ?? 'English';
         try {
             $answer = $this->askJson(
-                "You complete a {$target} lesson \"{$plan['lesson_name']}\" for a language school in Kazakhstan. "
-                . "Fill in ONLY the empty fields of the items. For words and phrases: \"ru\" is the Russian translation, \"kk\" the Kazakh translation. "
-                . "For tasks: \"title\" is a short heading in {$target}, \"title_ru\" / \"title_kk\" a short lively instruction in Russian / Kazakh (max 60 chars), without answers. "
+                "You complete a {$target} lesson \"{$plan['lesson_name']}\" for a language school. "
+                . "Fill in ONLY the empty fields of the items. For words and phrases the translations are: " . $this->trNames() . ". "
+                . "For tasks: \"title\" is a short heading in {$target}; " . $this->trNames('title_') . " are a short lively instruction in that language (max 60 chars), without answers. "
                 . "Keep non-empty fields unchanged.",
                 "Items:\n" . json_encode($need, JSON_UNESCAPED_UNICODE)
                 . "\nReturn JSON: {\"items\": [{\"id\": \"...\", <the filled fields>}]}"
@@ -296,8 +370,9 @@ class AiLessonService
             foreach ($ref as $key) {
                 $node = &$node[$key];
             }
-            foreach (['ru', 'kk', 'title', 'title_ru', 'title_kk'] as $field) {
-                $value = mb_substr(trim((string) ($fix[$field] ?? '')), 0, in_array($field, ['ru', 'kk'], true) ? 500 : 150);
+            $fields = array_merge($this->langs, ['title'], array_map(fn ($t) => 'title_' . $t, $this->langs));
+            foreach ($fields as $field) {
+                $value = mb_substr(trim((string) ($fix[$field] ?? '')), 0, in_array($field, $this->langs, true) ? 500 : 150);
                 if (array_key_exists($field, $node) && $empty($node[$field]) && $value !== '') {
                     $node[$field] = $value;
                 }
@@ -380,8 +455,8 @@ class AiLessonService
             $what = $names[$block];
             $fields = [
                 'material' => '"material": {"title": "...", "paragraphs": ["..."]}',
-                'words' => '"words": [{"word": "...", "transcription": "...", "ru": "...", "kk": "..."' . (!empty($brief['images']) ? ', "picture": true|false' : '') . '}]',
-                'phrases' => '"phrases": [{"phrase": "...", "ru": "...", "kk": "..."}]',
+                'words' => '"words": [{"word": "...", "transcription": "...", ' . $this->trJson() . (!empty($brief['images']) ? ', "picture": true|false' : '') . '}]',
+                'phrases' => '"phrases": [{"phrase": "...", ' . $this->trJson() . '}]',
             ];
             $shape = '{' . $fields[$block] . ($dependent ? ', "tasks": [<new tasks of types ' . implode(', ', $dependent) . ' that fit the new ' . $block . '>]' : '') . '}';
             if ($dependent) {
@@ -427,8 +502,13 @@ class AiLessonService
         $age = $brief['age'] === 'adult' ? 'adults' : "children aged {$brief['age']}";
         // Детям — на «ты» / «сен», взрослым и подросткам — на «вы» / «сіз»
         $address = in_array($brief['age'], ['6-9', '10-13'], true)
-            ? 'informally (Russian «ты», Kazakh «сен»)'
-            : 'politely (Russian «вы», Kazakh «сіз»)';
+            ? 'informally (e.g. Russian «ты», Kazakh «сен», Uzbek «sen», Kyrgyz «сен»)'
+            : 'politely (e.g. Russian «вы», Kazakh «сіз», Uzbek «siz», Kyrgyz «сиз»)';
+        // Языки учеников = языки перевода курса; служебные названия — на языке методиста
+        $studentLangs = implode(' or ', array_map(fn ($t) => ContentLanguages::aiName($t), $this->langs));
+        $main = ContentLanguages::aiName($this->mainLang($brief['locale'] ?? null));
+        $title = fn () => '"title":"<heading in ' . $target . '>",' . $this->trJson('title_');
+        $tr = $this->trJson();
         $goal = !empty($brief['goal']) ? "Lesson goal: {$brief['goal']}\n" : '';
         // Уже пройденное в курсе: не давать как новое, повторять
         $knownRule = $known
@@ -446,22 +526,22 @@ class AiLessonService
             : '';
 
         $taskSpecs = [
-            'learning_words' => '{"type":"learning_words","title":"<heading in ' . $target . '>","title_ru":"...","title_kk":"...","words":["<word from words>", ...]} — at least 4 words',
-            'form_a_word_out_of_the_letters' => '{"type":"form_a_word_out_of_the_letters","title":"<in ' . $target . '>","title_ru":"...","title_kk":"...","words":[...]} — words of 3+ letters',
-            'insert_the_missing_letters_in_the_word' => '{"type":"insert_the_missing_letters_in_the_word","title":"<in ' . $target . '>","title_ru":"...","title_kk":"...","words":[...]} — words of 3+ letters',
-            'form_a_sentence_out_of_the_words' => '{"type":"form_a_sentence_out_of_the_words","title":"<in ' . $target . '>","title_ru":"...","title_kk":"...","phrases":["<phrase from phrases>", ...]}',
-            'right_or_wrong' => '{"type":"right_or_wrong","title":"<in ' . $target . '>","title_ru":"...","title_kk":"...","statements":[{"text":"<statement in ' . $target . ' about the material text>","ru":"...","kk":"...","answer":true|false}, ...]} — ' . $volume['items'] . ' statements, mix true and false',
-            'choose_the_right_answer' => '{"type":"choose_the_right_answer","title":"<in ' . $target . '>","title_ru":"...","title_kk":"...","questions":[{"question":"<in ' . $target . '>","answers":[{"title":"...","is_correct":true|false}, ...]}, ...]} — ' . $volume['items'] . ' questions, 3–4 answers each, exactly one correct',
-            'fill_in_the_blanks_in_the_sentence' => '{"type":"fill_in_the_blanks_in_the_sentence","title":"<in ' . $target . '>","title_ru":"...","title_kk":"...","items":[{"phrase":"<phrase from phrases>","answer":"<ONE word of this phrase, exactly as written in it, without punctuation>","options":["<wrong word>", "<wrong word>"]}, ...]} — at least 2 items (different phrases). Test GRAMMAR: blank a verb, auxiliary, pronoun, preposition, article or question word (not a noun), and give 2–3 wrong forms that make the sentence grammatically wrong (e.g. "I ___ like a coffee." answer "would", wrong "will", "am"; "___ is your name?" answer "What", wrong "Who", "Where"). Never offer a word that would also give a correct sentence',
-            'find_an_extra_word' => '{"type":"find_an_extra_word","title":"<in ' . $target . '>","title_ru":"...","title_kk":"...","sections":[{"words":[{"word":"...","transcription":"...","ru":"...","kk":"..."}, x3],"extra":{"word":"...","transcription":"...","ru":"...","kk":"..."}}, ...]} — exactly ' . $extraSections . ' sections; in each, 3 words of ONE real category that a child would name (drinks, family members, jobs, colours, action verbs…) and 1 extra word of a clearly different category; all in ' . $target . '. Use a lesson word only where it truly fits the category — it is better to add simple level words than to force a lesson word into a wrong group; each section has a different category',
-            'answer_the_questions' => '{"type":"answer_the_questions","title":"<in ' . $target . '>","title_ru":"...","title_kk":"...","questions":[{"question":"<open question in ' . $target . ' about the material or the student\'s own life on the topic>","ru":"...","kk":"..."}, ...]} — ' . $volume['items'] . ' questions, each answerable in one short sentence at level ' . $brief['cefr'],
-            'match_words_by_pictures' => '{"type":"match_words_by_pictures","title":"<in ' . $target . '>","title_ru":"...","title_kk":"...","words":["<word from words with picture: true>", ...]} — 3–6 words that have pictures',
-            'pronunciation_check' => '{"type":"pronunciation_check","title":"<in ' . $target . '>","title_ru":"...","title_kk":"...","phrases":["<phrase from phrases>", ...]} — the student reads them aloud; 2–4 phrases',
+            'learning_words' => '{"type":"learning_words",' . $title() . ',"words":["<word from words>", ...]} — at least 4 words',
+            'form_a_word_out_of_the_letters' => '{"type":"form_a_word_out_of_the_letters",' . $title() . ',"words":[...]} — words of 3+ letters',
+            'insert_the_missing_letters_in_the_word' => '{"type":"insert_the_missing_letters_in_the_word",' . $title() . ',"words":[...]} — words of 3+ letters',
+            'form_a_sentence_out_of_the_words' => '{"type":"form_a_sentence_out_of_the_words",' . $title() . ',"phrases":["<phrase from phrases>", ...]}',
+            'right_or_wrong' => '{"type":"right_or_wrong",' . $title() . ',"statements":[{"text":"<statement in ' . $target . ' about the material text>",' . $tr . ',"answer":true|false}, ...]} — ' . $volume['items'] . ' statements, mix true and false',
+            'choose_the_right_answer' => '{"type":"choose_the_right_answer",' . $title() . ',"questions":[{"question":"<in ' . $target . '>","answers":[{"title":"...","is_correct":true|false}, ...]}, ...]} — ' . $volume['items'] . ' questions, 3–4 answers each, exactly one correct',
+            'fill_in_the_blanks_in_the_sentence' => '{"type":"fill_in_the_blanks_in_the_sentence",' . $title() . ',"items":[{"phrase":"<phrase from phrases>","answer":"<ONE word of this phrase, exactly as written in it, without punctuation>","options":["<wrong word>", "<wrong word>"]}, ...]} — at least 2 items (different phrases). Test GRAMMAR: blank a verb, auxiliary, pronoun, preposition, article or question word (not a noun), and give 2–3 wrong forms that make the sentence grammatically wrong (e.g. "I ___ like a coffee." answer "would", wrong "will", "am"; "___ is your name?" answer "What", wrong "Who", "Where"). Never offer a word that would also give a correct sentence',
+            'find_an_extra_word' => '{"type":"find_an_extra_word",' . $title() . ',"sections":[{"words":[{"word":"...","transcription":"...",' . $tr . '}, x3],"extra":{"word":"...","transcription":"...",' . $tr . '}}, ...]} — exactly ' . $extraSections . ' sections; in each, 3 words of ONE real category that a child would name (drinks, family members, jobs, colours, action verbs…) and 1 extra word of a clearly different category; all in ' . $target . '. Use a lesson word only where it truly fits the category — it is better to add simple level words than to force a lesson word into a wrong group; each section has a different category',
+            'answer_the_questions' => '{"type":"answer_the_questions",' . $title() . ',"questions":[{"question":"<open question in ' . $target . ' about the material or the student\'s own life on the topic>",' . $tr . '}, ...]} — ' . $volume['items'] . ' questions, each answerable in one short sentence at level ' . $brief['cefr'],
+            'match_words_by_pictures' => '{"type":"match_words_by_pictures",' . $title() . ',"words":["<word from words with picture: true>", ...]} — 3–6 words that have pictures',
+            'pronunciation_check' => '{"type":"pronunciation_check",' . $title() . ',"phrases":["<phrase from phrases>", ...]} — the student reads them aloud; 2–4 phrases',
         ];
         $tasks = implode("\n", array_map(fn ($t) => '  ' . $taskSpecs[$t], $types));
 
         return <<<PROMPT
-You are an expert methodologist who writes {$target} lessons for a language school in Kazakhstan. Students speak Russian or Kazakh.
+You are an expert methodologist who writes {$target} lessons for a language school. Students speak {$studentLangs}.
 
 Create ONE lesson:
 Topic: {$brief['topic']}
@@ -471,14 +551,14 @@ Duration: about {$brief['minutes']} minutes
 
 Rules:
 - Everything the student learns (words, phrases, text, statements, questions, answers) is in {$target} and fits level {$brief['cefr']} and the age of the students.
-- Translations go to "ru" (Russian) and "kk" (Kazakh).
-- Every task has "title" (max 60 chars): its heading written in {$target} (NOT in Russian or Kazakh), short and simple enough for level {$brief['cefr']}, in the same lively style as below.
-- "title_ru"/"title_kk" (max 60 chars) are a short, lively instruction tied to the lesson topic or the material (its characters, places, situation). Rules for titles:
+- Translations go to these fields: {$this->trNames()}.
+- Every task has "title" (max 60 chars): its heading written in {$target} (NOT in the students' languages), short and simple enough for level {$brief['cefr']}, in the same lively style as below.
+- {$this->trNames('title_')} (max 60 chars each) are a short, lively instruction in that language, tied to the lesson topic or the material (its characters, places, situation). Rules for titles:
   * every title in the lesson is different and is built differently — do NOT use the pattern "<task type>: <topic>";
   * never put a lesson word, phrase or answer into a title (the title must not give away the answer);
   * do not reuse stock wording like «Выберите правильный ответ», «Верно или неверно», «Составьте предложение», «Изучите слова», «Выполните задание»;
   * address the student {$address};
-  * examples of the style (topic "In a café"): «Что в меню? Знакомимся с новыми словами», «Буквы перепутались — соберите блюдо», «Официант торопился и пропустил буквы», «Помогите Айгерим сделать заказ», «Правду ли говорит Тимур?», «Что выбрала Айгерим на десерт?».
+  * examples of the style in Russian (topic "In a café"; write the same way in every language): «Что в меню? Знакомимся с новыми словами», «Буквы перепутались — соберите блюдо», «Официант торопился и пропустил буквы», «Помогите Айгерим сделать заказ», «Правду ли говорит Тимур?», «Что выбрала Айгерим на десерт?».
 - "transcription": {$transcription} of the word.
 - Words are single words or short fixed expressions (max 3 words), no duplicates. Phrases are complete short sentences (3–8 words).
 - Tasks may only use words from "words" and phrases from "phrases", copied exactly.
@@ -487,11 +567,11 @@ Rules:
 {$knownRule}{$pictureRule}
 Return a JSON object exactly like this:
 {
-  "lesson_name": "<lesson title in Russian, max 80 chars>",
-  "lesson_description": "<one sentence in Russian, max 100 chars>",
-  "material": {"title": "<material title in Russian, max 80 chars>", "paragraphs": ["...", "..."]},
-  "words": [{"word": "...", "transcription": "...", "ru": "...", "kk": "..."{$pictureField}}],
-  "phrases": [{"phrase": "...", "ru": "...", "kk": "..."}],
+  "lesson_name": "<lesson title in {$main}, max 80 chars>",
+  "lesson_description": "<one sentence in {$main}, max 100 chars>",
+  "material": {"title": "<material title in {$main}, max 80 chars>", "paragraphs": ["...", "..."]},
+  "words": [{"word": "...", "transcription": "...", {$tr}{$pictureField}}],
+  "phrases": [{"phrase": "...", {$tr}}],
   "tasks": [
 {$tasks}
   ]
@@ -543,8 +623,7 @@ PROMPT;
             $out['words'][] = [
                 'word' => $word,
                 'transcription' => trim($str($w['transcription'] ?? '', 100), '[]/'),
-                'ru' => $str($w['ru'] ?? '', 100),
-                'kk' => $str($w['kk'] ?? '', 100),
+            ] + $this->trPick($w, 100, $str) + [
                 // Рисовать ли картинку (если в брифе включены картинки)
                 'picture' => filter_var($w['picture'] ?? false, FILTER_VALIDATE_BOOLEAN),
             ];
@@ -558,7 +637,7 @@ PROMPT;
                 continue;
             }
             $seen[$key] = true;
-            $out['phrases'][] = ['phrase' => $phrase, 'ru' => $str($p['ru'] ?? '', 500), 'kk' => $str($p['kk'] ?? '', 500)];
+            $out['phrases'][] = ['phrase' => $phrase] + $this->trPick($p, 500, $str);
         }
 
         $wordKeys = array_map(fn ($w) => mb_strtolower($w['word']), $out['words']);
@@ -585,9 +664,7 @@ PROMPT;
             $task = [
                 'type' => $type,
                 'title' => $str($t['title'] ?? '', 150),
-                'title_ru' => $str($t['title_ru'] ?? '', 150),
-                'title_kk' => $str($t['title_kk'] ?? '', 150),
-            ];
+            ] + $this->trPick($t, 150, $str, 'title_');
 
             if (in_array($type, ['learning_words', 'form_a_word_out_of_the_letters', 'insert_the_missing_letters_in_the_word'], true)) {
                 $task['words'] = $pick($t['words'] ?? [], $wordKeys, $wordsText);
@@ -613,10 +690,7 @@ PROMPT;
                     if ($text === '' || !isset($s['answer'])) {
                         continue;
                     }
-                    $task['statements'][] = [
-                        'text' => $text,
-                        'ru' => $str($s['ru'] ?? '', 500),
-                        'kk' => $str($s['kk'] ?? '', 500),
+                    $task['statements'][] = ['text' => $text] + $this->trPick($s, 500, $str) + [
                         'answer' => filter_var($s['answer'], FILTER_VALIDATE_BOOLEAN),
                     ];
                 }
@@ -697,7 +771,7 @@ PROMPT;
                 foreach ((array) ($t['questions'] ?? []) as $q) {
                     $question = $str($q['question'] ?? '', 500);
                     if ($question !== '') {
-                        $task['questions'][] = ['question' => $question, 'ru' => $str($q['ru'] ?? '', 500), 'kk' => $str($q['kk'] ?? '', 500)];
+                        $task['questions'][] = ['question' => $question] + $this->trPick($q, 500, $str);
                     }
                 }
                 if (!$task['questions']) {
@@ -707,7 +781,7 @@ PROMPT;
             } elseif ($type === 'find_an_extra_word') {
                 // Группы из слов урока и лишнее слово (может быть не из урока)
                 $task['sections'] = [];
-                // Слово группы: строка (слово урока) или {word, transcription, ru, kk}.
+                // Слово группы: строка (слово урока) или {word, transcription, kk, ru, …}.
                 // Слово урока берём из урока с его переводами
                 $wordOf = function ($w) use ($str, $wordKeys, $out) {
                     $w = is_array($w) ? $w : ['word' => $w];
@@ -719,9 +793,7 @@ PROMPT;
                     return $i !== false ? $out['words'][$i] : [
                         'word' => $word,
                         'transcription' => trim($str($w['transcription'] ?? '', 100), '[]/'),
-                        'ru' => $str($w['ru'] ?? '', 100),
-                        'kk' => $str($w['kk'] ?? '', 100),
-                    ];
+                    ] + $this->trPick($w, 100, $str);
                 };
                 foreach ((array) ($t['sections'] ?? []) as $sec) {
                     $group = [];
@@ -795,19 +867,19 @@ PROMPT;
         if (mb_strlen($plan['lesson_name']) < 2) $missing[] = 'lesson_name';
         if (mb_strlen($plan['lesson_description']) < 2) $missing[] = 'lesson_description';
         foreach ($plan['words'] as $w) {
-            if ($w['ru'] === '' || $w['kk'] === '') { $missing[] = 'word_translations'; break; }
+            if ($this->trMissing($w)) { $missing[] = 'word_translations'; break; }
         }
         foreach ($plan['phrases'] as $p) {
-            if ($p['ru'] === '' || $p['kk'] === '') { $missing[] = 'phrase_translations'; break; }
+            if ($this->trMissing($p)) { $missing[] = 'phrase_translations'; break; }
         }
         foreach ($plan['tasks'] as $t) {
-            if ($t['title'] === '' || $t['title_ru'] === '' || $t['title_kk'] === '') { $missing[] = 'task_titles'; break; }
+            if ($t['title'] === '' || $this->trMissing($t, 'title_')) { $missing[] = 'task_titles'; break; }
         }
         // Лишние слова не из урока попадут в словарь курса — нужны переводы
         foreach ($plan['tasks'] as $t) {
             foreach ($t['sections'] ?? [] as $sec) {
                 foreach (array_merge($sec['words'], [$sec['extra']]) as $w) {
-                    if ($w['ru'] === '' || $w['kk'] === '') { $missing[] = 'word_translations'; break 3; }
+                    if ($this->trMissing($w)) { $missing[] = 'word_translations'; break 3; }
                 }
             }
         }
@@ -893,6 +965,7 @@ PROMPT;
         $section = DB::table('course_sections')->where('section_id', $generation->section_id)->first();
         $courseId = DB::table('course_levels')->where('level_id', $section->level_id)->value('course_id');
         $language = app(CourseLanguage::class)->forCourse($courseId);
+        $this->useCourse((int) $courseId);
         $step = 0;
 
         // 1. Урок-черновик и текстовый материал
@@ -936,7 +1009,9 @@ PROMPT;
                     continue;
                 }
                 try {
-                    $fileId = $painter->store($painter->generate($w['word'], $language['en'] ?? 'English', $w['ru'], $audience), $w['word']);
+                    // Подсказка художнику — перевод слова (русский, иначе первый язык курса)
+                    $meaning = $w['ru'] ?? $w[$this->langs[0]] ?? '';
+                    $fileId = $painter->store($painter->generate($w['word'], $language['en'] ?? 'English', $meaning, $audience), $w['word']);
                     Dictionary::where('word_id', $id)->update(['image_file_id' => $fileId]);
                 } catch (\Throwable $e) {
                     \Log::warning('AI lesson word image skipped: ' . $e->getMessage());
@@ -947,7 +1022,7 @@ PROMPT;
 
         $phraseIds = [];
         foreach ($plan['phrases'] as $p) {
-            $phraseIds[mb_strtolower($p['phrase'])] = $this->sentenceId($p['phrase'], $p['ru'], $p['kk'], $courseId, $brief['voice_id'], $language['code']);
+            $phraseIds[mb_strtolower($p['phrase'])] = $this->sentenceId($p['phrase'], $p, $courseId, $brief['voice_id'], $language['code']);
             $progress(++$step, 'phrases');
         }
 
@@ -955,7 +1030,7 @@ PROMPT;
         $statementIds = [];
         foreach ($plan['tasks'] as $t) {
             foreach ($t['statements'] ?? [] as $s) {
-                $statementIds[mb_strtolower($s['text'])] = $this->sentenceId($s['text'], $s['ru'], $s['kk'], $courseId, $brief['voice_id'], $language['code']);
+                $statementIds[mb_strtolower($s['text'])] = $this->sentenceId($s['text'], $s, $courseId, $brief['voice_id'], $language['code']);
                 $progress(++$step, 'phrases');
             }
         }
@@ -966,7 +1041,7 @@ PROMPT;
         foreach ($plan['tasks'] as $t) {
             if ($t['type'] === 'answer_the_questions') {
                 foreach ($t['questions'] as $q) {
-                    $statementIds[mb_strtolower($q['question'])] = $this->sentenceId($q['question'], $q['ru'], $q['kk'], $courseId, $brief['voice_id'], $language['code']);
+                    $statementIds[mb_strtolower($q['question'])] = $this->sentenceId($q['question'], $q, $courseId, $brief['voice_id'], $language['code']);
                     $progress(++$step, 'phrases');
                 }
             }
@@ -1043,18 +1118,14 @@ PROMPT;
         $word->audio_file_id = $this->tts($w['word'], $voiceId, $lang);
         $word->save();
 
-        foreach ([1 => $w['kk'], 2 => $w['ru']] as $langId => $text) {
-            $t = new DictionaryTranslate();
-            $t->word_translate = $text;
-            $t->word_id = $word->word_id;
-            $t->lang_id = $langId;
-            $t->save();
-        }
+        // Переводы на языки курса ($w[tag]); на остальные — запасные копии
+        ContentLanguages::saveMap('dictionary_translate', $word->word_id, (int) $courseId, $w, 'word_translate');
 
         return $word->word_id;
     }
 
-    protected function sentenceId(string $text, string $ru, string $kk, $courseId, $voiceId, $lang): int
+    /** Фраза курса; $tr — элемент плана с переводами по тегам языков */
+    protected function sentenceId(string $text, array $tr, $courseId, $voiceId, $lang): int
     {
         $existing = Sentence::where('course_id', $courseId)
             ->whereRaw('LOWER(sentence) = ?', [mb_strtolower($text)])
@@ -1070,13 +1141,7 @@ PROMPT;
         $sentence->audio_file_id = $this->tts($text, $voiceId, $lang);
         $sentence->save();
 
-        foreach ([1 => $kk, 2 => $ru] as $langId => $translate) {
-            $t = new SentenceTranslate();
-            $t->sentence_translate = $translate;
-            $t->sentence_id = $sentence->sentence_id;
-            $t->lang_id = $langId;
-            $t->save();
-        }
+        ContentLanguages::saveMap('sentences_translate', $sentence->sentence_id, (int) $courseId, $tr, 'sentence_translate');
 
         return $sentence->sentence_id;
     }
@@ -1113,13 +1178,8 @@ PROMPT;
         $category->sort_num = LessonDictionaryCategory::where('lesson_id', $lessonId)->count() + 1;
         $category->save();
 
-        foreach ([1 => 'Сабақ сөздері', 2 => 'Слова урока'] as $langId => $title) {
-            $lang = new LessonDictionaryCategoryLang();
-            $lang->category_name = $title;
-            $lang->category_id = $category->category_id;
-            $lang->lang_id = $langId;
-            $lang->save();
-        }
+        // «Слова урока» на языках курса (остальные — запасные копии)
+        ContentLanguages::saveMap('lesson_dictionary_category_lang', $category->category_id, ContentLanguages::courseIdForLesson($lessonId), self::LESSON_WORDS, 'category_name');
 
         foreach (array_unique($wordIds) as $wordId) {
             $item = new LessonDictionary();
@@ -1139,13 +1199,15 @@ PROMPT;
             'lesson_id' => $lessonId,
             // task_slug — заголовок в списке заданий урока, на изучаемом языке
             'task_slug' => $t['title'],
-            'task_name_kk' => $t['title_kk'],
-            'task_name_ru' => $t['title_ru'],
             'max_attempts' => 2,
             'show_on_platform' => 'both',
             'random_order' => 'on',
             'lang' => app()->getLocale(),
         ];
+        // Инструкция задания на языках курса: task_name_kk, task_name_ru, …
+        foreach ($this->langs as $tag) {
+            $data['task_name_' . $tag] = $t['title_' . $tag] ?? '';
+        }
 
         $words = fn () => array_map(fn ($w) => ['word_id' => $wordIds[mb_strtolower($w)], 'word' => $w], $t['words']);
 

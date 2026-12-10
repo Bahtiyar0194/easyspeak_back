@@ -13,6 +13,7 @@ use App\Models\UploadConfiguration;
 use App\Models\User;
 use App\Models\Course;
 use App\Models\MediaFile;
+use App\Services\ContentLanguages;
 
 use Illuminate\Http\Request;
 use Validator;
@@ -30,7 +31,7 @@ class DictionaryController extends Controller
 
     public function get_dictionary_attributes(Request $request)
     {
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         $operators = Dictionary::leftJoin('users', 'users.user_id', '=', 'dictionary.operator_id')
         ->leftJoin('courses', 'dictionary.course_id', '=', 'courses.course_id')
@@ -107,7 +108,7 @@ class DictionaryController extends Controller
     public function get_words(Request $request)
     {
         // Получаем язык из заголовка
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         // Получаем параметры лимита на страницу
         $per_page = $request->per_page ? $request->per_page : 10;
@@ -213,7 +214,7 @@ class DictionaryController extends Controller
     public function get_word(Request $request)
     {
         // Получаем язык из заголовка
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         $word = Dictionary::leftJoin('courses', 'dictionary.course_id', '=', 'courses.course_id')
         ->leftJoin('courses_lang', 'courses.course_id', '=', 'courses_lang.course_id')
@@ -251,6 +252,8 @@ class DictionaryController extends Controller
             'languages.lang_tag'
         ) 
         ->where('dictionary_translate.word_id', '=', $request->word_id)
+        // Только настоящие переводы — запасные копии в форму не попадают
+        ->where('dictionary_translate.is_fallback', 0)
         ->get();
 
         $word->operator = $operator->only(['last_name', 'first_name', 'avatar']);
@@ -266,15 +269,15 @@ class DictionaryController extends Controller
     public function add(Request $request)
     {
         // Получаем язык из заголовка
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         $rules = [
             'word' => 'required|string|between:1,100',
             'transcription' => 'required|string|between:2,100',
-            'word_kk' => 'required|string|between:1,100',
-            'word_ru' => 'required|string|between:1,100',
             'course_id' => 'required|numeric',
         ];
+        // Переводы — на языках курса (word_kk, word_ru, word_uz…)
+        $rules += ContentLanguages::rules((int) $request->course_id, 'word_', 'required|string|between:1,100');
 
 
         if($request['upload_new_word_image_file'] == 'true'){
@@ -400,17 +403,7 @@ class DictionaryController extends Controller
         $new_word->operator_id = $auth_user->user_id;
         $new_word->save();
 
-        $new_word_translate = new DictionaryTranslate();
-        $new_word_translate->word_translate = trim(preg_replace('/\s+/', ' ', normalizeQuotes($request->word_kk)));
-        $new_word_translate->word_id = $new_word->word_id;
-        $new_word_translate->lang_id = 1;
-        $new_word_translate->save();
-
-        $new_word_translate = new DictionaryTranslate();
-        $new_word_translate->word_translate = trim(preg_replace('/\s+/', ' ', normalizeQuotes($request->word_ru)));
-        $new_word_translate->word_id = $new_word->word_id;
-        $new_word_translate->lang_id = 2;
-        $new_word_translate->save();
+        ContentLanguages::saveFromRequest('dictionary_translate', $new_word->word_id, (int) $new_word->course_id, $request, 'word_', 'word_translate', fn ($v) => trim(preg_replace('/\s+/', ' ', normalizeQuotes($v))));
 
         // $description = "Имя: {$new_user->last_name} {$new_user->first_name};\n E-Mail: {$request->email};\n Телефон: {$request->phone};\n Роли: " . implode(",", $role_names) . ".";
 
@@ -457,15 +450,14 @@ class DictionaryController extends Controller
     public function update(Request $request)
     {
         // Получаем язык из заголовка
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         $rules = [
             'word' => 'required|string|between:1,100',
             'transcription' => 'required|string|between:2,100',
-            'word_kk' => 'required|string|between:1,100',
-            'word_ru' => 'required|string|between:1,100',
             'course_id' => 'required|numeric'
         ];
+        $rules += ContentLanguages::rules((int) $request->course_id, 'word_', 'required|string|between:1,100');
 
         if($request['upload_edit_word_image_file'] == 'true'){
             $upload_config = UploadConfiguration::where('material_type_id', '=', 3)
@@ -591,20 +583,7 @@ class DictionaryController extends Controller
             $edit_word->operator_id = $auth_user->user_id;
             $edit_word->save();
 
-            DictionaryTranslate::where('word_id', $edit_word->word_id)
-            ->delete();
-
-            $new_word_translate = new DictionaryTranslate();
-            $new_word_translate->word_translate = trim(preg_replace('/\s+/', ' ', normalizeQuotes($request->word_kk)));
-            $new_word_translate->word_id = $edit_word->word_id;
-            $new_word_translate->lang_id = 1;
-            $new_word_translate->save();
-    
-            $new_word_translate = new DictionaryTranslate();
-            $new_word_translate->word_translate = trim(preg_replace('/\s+/', ' ', normalizeQuotes($request->word_ru)));
-            $new_word_translate->word_id = $edit_word->word_id;
-            $new_word_translate->lang_id = 2;
-            $new_word_translate->save();
+            ContentLanguages::saveFromRequest('dictionary_translate', $edit_word->word_id, (int) $edit_word->course_id, $request, 'word_', 'word_translate', fn ($v) => trim(preg_replace('/\s+/', ' ', normalizeQuotes($v))));
     
             // $description = "Имя: {$new_user->last_name} {$new_user->first_name};\n E-Mail: {$request->email};\n Телефон: {$request->phone};\n Роли: " . implode(",", $role_names) . ".";
     
@@ -642,10 +621,10 @@ class DictionaryController extends Controller
         elseif ($request->step == 2) {
             $rules = [
                 'category_slug' => 'required',
-                'category_name_kk' => 'required',
-                'category_name_ru' => 'required',
                 'step' => 'required|numeric',
             ];
+            $categoryCourse = ContentLanguages::courseIdForLesson($request->lesson_id);
+            $rules += ContentLanguages::rules($categoryCourse, 'category_name_', 'required');
 
             $validator = Validator::make($request->all(), $rules);
 
@@ -665,17 +644,7 @@ class DictionaryController extends Controller
             $new_category->sort_num = $categories_count + 1;
             $new_category->save();
 
-            $new_category_translate = new LessonDictionaryCategoryLang();
-            $new_category_translate->category_name = $request->category_name_kk;
-            $new_category_translate->category_id = $new_category->category_id;
-            $new_category_translate->lang_id = 1;
-            $new_category_translate->save();
-
-            $new_category_translate = new LessonDictionaryCategoryLang();
-            $new_category_translate->category_name = $request->category_name_ru;
-            $new_category_translate->category_id = $new_category->category_id;
-            $new_category_translate->lang_id = 2;
-            $new_category_translate->save();
+            ContentLanguages::saveFromRequest('lesson_dictionary_category_lang', $new_category->category_id, $categoryCourse, $request, 'category_name_', 'category_name');
 
             $words = json_decode($request->words);
 
@@ -695,7 +664,7 @@ class DictionaryController extends Controller
     public function get_lesson_dictionary(Request $request)
     {
         // Получаем язык из заголовка
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         $categories = LessonDictionaryCategory::leftJoin('lesson_dictionary_category_lang', 'lesson_dictionary_category.category_id', '=', 'lesson_dictionary_category_lang.category_id')
         ->where('lesson_dictionary_category.lesson_id', '=', $request->lesson_id)

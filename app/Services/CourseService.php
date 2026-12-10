@@ -33,7 +33,7 @@ class CourseService
     }
 
     public function getCourses($request){
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         $courses = Course::leftJoin('courses_lang', 'courses.course_id', '=', 'courses_lang.course_id')
         ->leftJoin('schools as course_school', 'course_school.school_id', '=', 'courses.school_id')

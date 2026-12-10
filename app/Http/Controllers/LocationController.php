@@ -15,7 +15,7 @@ class LocationController extends Controller
     }
 
     public function get(Request $request){
-        $language = Language::where('lang_tag', '=', $request->header('Accept-Language'))->first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         $locations = Location::leftJoin('locations_lang', 'locations_lang.location_id', '=', 'locations.location_id')
         ->leftJoin('types_of_locations', 'locations.location_type_id', '=', 'types_of_locations.location_type_id')

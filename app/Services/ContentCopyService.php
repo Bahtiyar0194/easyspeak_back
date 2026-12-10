@@ -52,6 +52,8 @@ class ContentCopyService
                 'operator_id' => $operatorId,
             ]);
             $this->copyChildren('lesson_dictionary_category_lang', 'id', 'category_id', $category->category_id, $newCategoryId);
+            // У курса-получателя могут быть другие языки — пересчитать запасные переводы
+            ContentLanguages::sync('lesson_dictionary_category_lang', $newCategoryId);
             $this->copyChildren('lesson_dictionary', 'lesson_dictionary_id', 'category_id', $category->category_id, $newCategoryId);
         }
 
@@ -78,6 +80,7 @@ class ContentCopyService
 
         // Простые дочерние записи задания
         $this->copyChildren('tasks_lang', 'id', 'task_id', $old, $new);
+        ContentLanguages::sync('tasks_lang', $new);
         $this->copyChildren('task_options', 'task_option_id', 'task_id', $old, $new);
         $this->copyChildren('task_questions', 'task_question_id', 'task_id', $old, $new);
 

@@ -37,7 +37,7 @@ class ContentCopyController extends Controller
     {
         $user = auth()->user();
         $withLessons = $request->input('for') === 'task';
-        $language = Language::where('lang_tag', $request->header('Accept-Language'))->first() ?? Language::first();
+        $language = Language::forLocale($request->header('Accept-Language'));
 
         $courses = DB::table('courses')
             ->leftJoin('courses_lang', function ($join) use ($language) {
