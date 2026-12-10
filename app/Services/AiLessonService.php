@@ -178,9 +178,10 @@ class AiLessonService
             ->join('course_levels', 'course_levels.level_id', '=', 'course_sections.level_id')
             ->where('course_levels.course_id', $section->course_id);
 
+        // Голос не берётся из прошлого брифа: его каждый раз выбирает пользователь
         $defaults = array_intersect_key(
             $lastBrief($inCourse()->where('ai_lesson_generations.user_id', $userId)),
-            array_flip(['age', 'minutes', 'lesson_type_id', 'task_types', 'voice_id', 'images'])
+            array_flip(['age', 'minutes', 'lesson_type_id', 'task_types', 'images'])
         );
 
         $cefr = $lastBrief($inCourse()->where('course_levels.level_id', $section->level_id))['cefr'] ?? null;

@@ -16,23 +16,61 @@ class TextToSpeechController extends Controller
         $this->textToSpeechService = $textToSpeechService;
     }
 
-    public function list_voices()
+    /**
+     * Голоса ElevenLabs, сгруппированные по языку курса (?lang=kk):
+     * native — родной язык голоса, speaks — голос проверен на этом языке,
+     * other — остальные (озвучат с акцентом). Без lang все голоса в other.
+     * Ответ ElevenLabs кэшируется на час
+     */
+    public function list_voices(Request $request)
     {
         $apiKey = config('services.elevenlabs.key');
         $apiUrl = config('services.elevenlabs.url');
 
-        $response = Http::withHeaders([
-            'xi-api-key' => $apiKey,
-        ])->get($apiUrl.'/v1/voices');
+        $voices = \Cache::get('elevenlabs_voices');
 
-        if ($response->ok()) {
-            return response()->json($response->json(), 200);
+        if ($voices === null) {
+            $response = Http::withHeaders([
+                'xi-api-key' => $apiKey,
+            ])->get($apiUrl.'/v1/voices');
+
+            if (!$response->ok()) {
+                return response()->json([
+                    'error' => 'Не удалось получить список голосов',
+                    'message' => $response->body(),
+                ], 400);
+            }
+
+            $voices = $response->json('voices') ?? [];
+            \Cache::put('elevenlabs_voices', $voices, now()->addHour());
         }
 
-        return response()->json([
-            'error' => 'Не удалось получить список голосов',
-            'message' => $response->body(),
-        ], 400);
+        $lang = strtolower(substr((string) $request->input('lang', ''), 0, 2));
+        $order = ['native' => 0, 'speaks' => 1, 'other' => 2];
+
+        $list = collect($voices)->map(function ($v) use ($lang) {
+            $native = strtolower((string) ($v['labels']['language'] ?? ''));
+            $verified = collect($v['verified_languages'] ?? [])
+                ->pluck('language')->map(fn ($l) => strtolower((string) $l));
+
+            $group = 'other';
+            if ($lang !== '' && $native === $lang) {
+                $group = 'native';
+            } elseif ($lang !== '' && $verified->contains($lang)) {
+                $group = 'speaks';
+            }
+
+            return [
+                'voice_id' => $v['voice_id'],
+                'name' => $v['name'],
+                'group' => $group,
+                'preview_url' => $v['preview_url'] ?? null,
+            ];
+        })
+            ->sortBy(fn ($v) => sprintf('%d %s', $order[$v['group']], mb_strtolower($v['name'])))
+            ->values();
+
+        return response()->json(['voices' => $list], 200);
     }
 
     public function list_models()
