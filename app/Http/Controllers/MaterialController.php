@@ -200,6 +200,7 @@ class MaterialController extends Controller
                     ]
                 ]);
 
+                \App\Services\AiUsage::gemini($response, 'gemini-3-flash-preview', 'material_chat');
                 $answer = $response->json()['candidates'][0]['content']['parts'][0]['text'] ?? null;
             } 
             else {
@@ -232,6 +233,7 @@ class MaterialController extends Controller
                         'messages' => $messages
                     ]);
 
+                \App\Services\AiUsage::openaiChat($response, 'gpt-4o', 'material_chat');
                 $answer = $response->json()['choices'][0]['message']['content'] ?? null;
             }
 
@@ -276,13 +278,13 @@ class MaterialController extends Controller
             
             // Голосу — чистый текст: без HTML-разметки и эмодзи
             $courseLanguage = app(\App\Services\CourseLanguage::class)->forMaterial($material_explain->lesson_material_id);
-            $streamResponse = $this->textToSpeechService->textToSpeechStream(
+            $streamResponse = \App\Services\AiUsage::during('material_chat_audio', fn () => $this->textToSpeechService->textToSpeechStream(
                 $speech_driver['name'],
                 $this->textToSpeechService->speakableText($ai_explain->content),
                 $speech_driver['voice_id'],
                 $speech_driver['model'],
                 $courseLanguage['code']
-            );
+            ));
 
             $file_name = uniqid() . '.mp3';
             $file_path = storage_path("app/public/{$file_name}");

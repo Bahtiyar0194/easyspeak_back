@@ -22,6 +22,7 @@ use App\Http\Controllers\TaskController;
 use App\Http\Controllers\MaterialController;
 use App\Http\Controllers\SpeakingController;
 use App\Http\Controllers\PaymentController;
+use App\Http\Controllers\AiUsageController;
 use App\Http\Controllers\TranslateController;
 use App\Http\Controllers\SpeechToTextController;
 use App\Http\Controllers\TextToSpeechController;
@@ -429,6 +430,14 @@ Route::group([
             // Route::post('/add', [SentenceController::class, 'add'])->middleware('check_roles:11');
             // Route::post('/update/{sentence_id}', [SentenceController::class, 'update'])->middleware('check_roles:12');
         });
+    });
+
+    // Расходы на ИИ по школам и функциям (суперадмин)
+    Route::group([
+        'prefix' => 'ai_usage',
+        'middleware' => ['auth:sanctum'],
+    ], function ($router) {
+        Route::get('/summary', [AiUsageController::class, 'summary']);
     });
 
     Route::group([

@@ -53,6 +53,10 @@ class TranslateController extends Controller
             return $requests;
         });
 
+        foreach ($responses as $response) {
+            \App\Services\AiUsage::openaiChat($response, 'gpt-6-astra', 'translate');
+        }
+
         $content = function ($key) use ($responses) {
             $response = $responses[$key] ?? null;
 

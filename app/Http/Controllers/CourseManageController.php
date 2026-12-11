@@ -263,7 +263,7 @@ class CourseManageController extends Controller
 
         $current = CourseTranslationService::status($course->course_id, $tag);
         if (!$current || !in_array($current['status'] ?? '', ['pending', 'running'], true)) {
-            TranslateCourseContentJob::start($course->course_id, $tag);
+            TranslateCourseContentJob::start($course->course_id, $tag, auth()->id());
         }
 
         return response()->json(CourseTranslationService::status($course->course_id, $tag), 200);

@@ -23,22 +23,25 @@ class TranslateCourseContentJob implements ShouldQueue
 
     protected $courseId;
     protected $tag;
+    /** Кто запустил перевод — расход ИИ записывается на его школу */
+    protected $userId;
 
-    public function __construct(int $courseId, string $tag)
+    public function __construct(int $courseId, string $tag, ?int $userId = null)
     {
         $this->courseId = $courseId;
         $this->tag = $tag;
+        $this->userId = $userId;
         $this->onQueue(GenerateAiLessonJob::QUEUE);
     }
 
-    public static function start(int $courseId, string $tag): void
+    public static function start(int $courseId, string $tag, ?int $userId = null): void
     {
         CourseTranslationService::setStatus($courseId, $tag, ['status' => 'pending', 'done' => 0, 'total' => 0]);
 
         if (config('queue.default') === 'sync') {
-            self::dispatchAfterResponse($courseId, $tag);
+            self::dispatchAfterResponse($courseId, $tag, $userId);
         } else {
-            self::dispatch($courseId, $tag);
+            self::dispatch($courseId, $tag, $userId);
         }
     }
 
@@ -46,6 +49,8 @@ class TranslateCourseContentJob implements ShouldQueue
     {
         @set_time_limit(0);
         ignore_user_abort(true);
+
+        \App\Services\AiUsage::actingAs($this->userId);
 
         try {
             $service->translate($this->courseId, $this->tag);

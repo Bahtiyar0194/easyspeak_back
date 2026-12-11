@@ -40,6 +40,8 @@ class WordImageService
                 'n' => 1,
             ]);
 
+        AiUsage::openaiImage($response, (string) config('services.openai.image_model'), 'word_image');
+
         $base64 = $response->ok() ? $response->json('data.0.b64_json') : null;
         if (!$base64) {
             throw new \RuntimeException('Image generation failed: ' . $response->status() . ' ' . mb_substr($response->body(), 0, 300));

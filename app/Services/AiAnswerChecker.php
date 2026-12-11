@@ -68,6 +68,10 @@ EOT;
             return $requests;
         });
 
+        foreach ($responses as $response) {
+            \App\Services\AiUsage::openaiChat($response, (string) config('services.openai.answer_check_model'), 'answer_check');
+        }
+
         $results = [];
 
         foreach ($items as $key => $item) {

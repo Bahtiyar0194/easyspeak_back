@@ -121,6 +121,9 @@ class CheckSubdomain
 
                         $school->active_users_count = $active_users;
 
+                        // ИИ в этом месяце: лимит уроков по тарифу и число запросов (без денег)
+                        $school->ai_usage = app(\App\Services\AiLimits::class)->schoolSummary($school->school_id);
+
                         $location = Location::with(['locations_lang' => function ($q) use ($language) {
                             $q->where('locations_lang.lang_id', $language->lang_id);
                         }])->find($school->location_id);

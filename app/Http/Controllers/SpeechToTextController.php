@@ -34,6 +34,8 @@ class SpeechToTextController extends Controller
             )
             ->post(config('services.openai.url') . '/audio/transcriptions', $params);
 
+        \App\Services\AiUsage::openaiChat($response, $params['model'], 'speech_to_text');
+
         if ($response->failed()) {
             return response()->json([
                 'error' => $response->json(),

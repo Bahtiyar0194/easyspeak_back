@@ -46,4 +46,6 @@ return [
     'ai_lesson_plan_failed' => 'AI dars rejasini tuza olmadi. Yana urinib ko\'ring yoki mavzuni o\'zgartiring.',
     'ai_lesson_failed' => 'Darsni yaratib bo\'lmadi. Yana urinib ko\'ring: allaqachon yaratilgan qism dars qoralamasida qoldi.',
     'image_generation_failed' => 'Rasmni chizib bo\'lmadi. Yana urinib ko\'ring.',
+    'ai_lesson_limit_reached' => 'Bu oy uchun AI darslar limiti tugadi (:total dan :used). U :date yangilanadi. Ko\'proq dars yaratish uchun yuqoriroq tarifga o\'ting.',
+    'ai_daily_limit' => 'Bugun AI ga juda ko\'p so\'rov yuborildi. Ertaga qayta urinib ko\'ring.',
 ];

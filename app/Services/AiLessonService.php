@@ -400,6 +400,8 @@ class AiLessonService
                 ],
             ]);
 
+        \App\Services\AiUsage::openaiChat($response, $model, 'ai_lesson_create');
+
         if (!$response->ok()) {
             throw new \RuntimeException('AI request failed: ' . $response->status());
         }
@@ -1012,7 +1014,10 @@ PROMPT;
                 try {
                     // Подсказка художнику — перевод слова (русский, иначе первый язык курса)
                     $meaning = $w['ru'] ?? $w[$this->langs[0]] ?? '';
-                    $fileId = $painter->store($painter->generate($w['word'], $language['en'] ?? 'English', $meaning, $audience), $w['word']);
+                    $fileId = $painter->store(
+                        \App\Services\AiUsage::during('ai_lesson_images', fn () => $painter->generate($w['word'], $language['en'] ?? 'English', $meaning, $audience)),
+                        $w['word']
+                    );
                     Dictionary::where('word_id', $id)->update(['image_file_id' => $fileId]);
                 } catch (\Throwable $e) {
                     \Log::warning('AI lesson word image skipped: ' . $e->getMessage());
@@ -1150,8 +1155,8 @@ PROMPT;
     /** Озвучка — mp3 в хранилище, запись в files. Как при ручном «Сгенерировать» */
     protected function tts(string $text, $voiceId, string $lang): int
     {
-        $response = app(TextToSpeechService::class)
-            ->textToSpeech(self::TTS_SERVICE, $text, $voiceId, self::TTS_MODEL, $lang);
+        $response = \App\Services\AiUsage::during('ai_lesson_audio', fn () => app(TextToSpeechService::class)
+            ->textToSpeech(self::TTS_SERVICE, $text, $voiceId, self::TTS_MODEL, $lang));
 
         if (!$response || !$response->ok()) {
             throw new \RuntimeException('TTS failed for "' . Str::limit($text, 40) . '"');

@@ -63,6 +63,9 @@ class TextToSpeechService
                     'instructions' => $instructions
                 ]);
 
+                if ($response->successful()) {
+                    AiUsage::characters('openai', $model ?? 'gpt-4o-mini-tts', (string) $text);
+                }
                 break;
 
             case 'elevenlabs':
@@ -94,6 +97,9 @@ class TextToSpeechService
                     }
                 } else {
                     $response = $send($payload);
+                }
+                if ($response->successful()) {
+                    AiUsage::characters('elevenlabs', $model, (string) $text);
                 }
                 break;
             default:
@@ -138,7 +144,7 @@ class TextToSpeechService
                     'stream' => true,
                 ]);
 
-
+                AiUsage::characters('openai', $model ?? 'gpt-4o-mini-tts', (string) $text);
                 break;
 
             case 'elevenlabs':
@@ -161,6 +167,8 @@ class TextToSpeechService
                     ],
                     'stream' => true,
                 ]);
+
+                AiUsage::characters('elevenlabs', $model, (string) $text);
 
                 break;
             default:

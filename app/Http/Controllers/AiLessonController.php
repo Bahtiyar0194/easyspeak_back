@@ -6,6 +6,8 @@ use App\Jobs\GenerateAiLessonJob;
 use App\Models\AiLessonGeneration;
 use App\Models\Language;
 use App\Services\AiLessonService;
+use App\Services\AiLimits;
+use App\Services\AiUsage;
 use App\Services\CourseLanguage;
 use App\Services\CourseService;
 use Illuminate\Http\Request;
@@ -94,6 +96,8 @@ class AiLessonController extends Controller
             'minutes' => AiLessonService::MINUTES,
             // Бриф по умолчанию: как в прошлый раз у этого методиста в курсе
             'defaults' => $this->service->briefDefaults($request->section_id, auth()->user()->user_id),
+            // Лимит уроков с ИИ школы курса (курсы платформы — без лимита)
+            'limit' => app(AiLimits::class)->forSection($request->section_id),
         ], 200);
     }
 
@@ -104,14 +108,19 @@ class AiLessonController extends Controller
             return response()->json(['message' => 'Access denied'], 403);
         }
 
+        // Суточный потолок запросов исчерпан — подсказки просто не показываются
+        if (app(AiLimits::class)->dailyRequestsExceeded($request->section_id)) {
+            return response()->json(['topics' => []], 200);
+        }
+
         $cefr = in_array($request->cefr, AiLessonService::CEFR, true) ? $request->cefr : 'A2';
         try {
-            $topics = $this->service->suggestTopics(
+            $topics = AiUsage::during('ai_lesson_topics', fn () => $this->service->suggestTopics(
                 $request->section_id,
                 $this->sectionLanguage($request->section_id),
                 $cefr,
                 $this->locale($request)
-            );
+            ));
         } catch (\Throwable $e) {
             \Log::warning('AI lesson topics failed: ' . $e->getMessage());
             $topics = [];
@@ -177,6 +186,10 @@ class AiLessonController extends Controller
             return response()->json(['message' => 'Access denied'], 403);
         }
 
+        if ($limited = $this->dailyLimitResponse($request->section_id)) {
+            return $limited;
+        }
+
         [$validator, $language] = $this->validateBrief($request, false);
         if ($validator->fails()) {
             return response()->json($validator->errors(), 422);
@@ -185,7 +198,7 @@ class AiLessonController extends Controller
         @set_time_limit(180);
 
         try {
-            $plan = $this->service->plan($this->briefData($request, false), $language, $this->service->knownWords($request->section_id));
+            $plan = AiUsage::during('ai_lesson_plan', fn () => $this->service->plan($this->briefData($request, false), $language, $this->service->knownWords($request->section_id)));
         } catch (\Throwable $e) {
             \Log::warning('AI lesson plan failed: ' . $e->getMessage());
             return response()->json(['message' => trans('auth.ai_lesson_plan_failed')], 502);
@@ -199,6 +212,10 @@ class AiLessonController extends Controller
     {
         if (!$this->allowed($request->section_id)) {
             return response()->json(['message' => 'Access denied'], 403);
+        }
+
+        if ($limited = $this->dailyLimitResponse($request->section_id)) {
+            return $limited;
         }
 
         [$validator, $language] = $this->validateBrief($request, false);
@@ -216,7 +233,7 @@ class AiLessonController extends Controller
 
         $brief = $this->briefData($request, false);
         try {
-            [$plan, $taskErrors] = $this->service->regenerate(
+            [$plan, $taskErrors] = AiUsage::during('ai_lesson_regenerate', fn () => $this->service->regenerate(
                 $brief,
                 $language,
                 (array) $request->input('plan'),
@@ -224,7 +241,7 @@ class AiLessonController extends Controller
                 $request->block === 'task' ? (int) $request->task_index : null,
                 $request->wish ? trim($request->wish) : null,
                 $this->service->knownWords($request->section_id)
-            );
+            ));
         } catch (\Throwable $e) {
             \Log::warning('AI lesson regenerate failed: ' . $e->getMessage());
             return response()->json(['message' => trans('auth.ai_lesson_plan_failed')], 502);
@@ -240,6 +257,19 @@ class AiLessonController extends Controller
             return response()->json(['message' => 'Access denied'], 403);
         }
 
+        // Лимит уроков с ИИ в месяц по тарифу школы
+        $limit = app(AiLimits::class)->forSection($request->section_id);
+        if (!$limit['unlimited'] && $limit['left'] <= 0) {
+            return response()->json([
+                'message' => trans('auth.ai_lesson_limit_reached', [
+                    'used' => $limit['used'],
+                    'total' => $limit['total'],
+                    'date' => \Carbon\Carbon::parse($limit['resets_at'])->translatedFormat('j F'),
+                ]),
+                'limit' => $limit,
+            ], 429);
+        }
+
         [$validator, $language] = $this->validateBrief($request, true);
         if ($validator->fails()) {
             return response()->json($validator->errors(), 422);
@@ -248,7 +278,7 @@ class AiLessonController extends Controller
         $brief = $this->briefData($request, true);
         [$plan, $taskErrors] = $this->service->normalize((array) $request->input('plan', []), $brief['task_types']);
         // Методист добавил слово / фразу без перевода или стёр название — дописывает ИИ
-        $plan = $this->service->fillMissingTitles($plan, $language);
+        $plan = AiUsage::during('ai_lesson_create', fn () => $this->service->fillMissingTitles($plan, $language));
         $missing = $this->service->missingRequired($plan);
 
         if ($missing) {
@@ -267,6 +297,16 @@ class AiLessonController extends Controller
         GenerateAiLessonJob::start($generation->generation_id);
 
         return response()->json(['uuid' => $generation->uuid, 'total' => $generation->total], 200);
+    }
+
+    /** Суточный потолок запросов мастера исчерпан — ответ 429, иначе null */
+    protected function dailyLimitResponse($sectionId)
+    {
+        if (!app(AiLimits::class)->dailyRequestsExceeded($sectionId)) {
+            return null;
+        }
+
+        return response()->json(['message' => trans('auth.ai_daily_limit')], 429);
     }
 
     /** Ход создания — фронт опрашивает, пока не done / failed */

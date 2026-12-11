@@ -244,6 +244,7 @@ class SpeakingController extends Controller
                     ]
                 ]);
 
+                \App\Services\AiUsage::gemini($response, 'gemini-3-flash-preview', 'speaky');
                 $answer = $response->json()['candidates'][0]['content']['parts'][0]['text'] ?? null;
             } 
             else {
@@ -276,6 +277,7 @@ class SpeakingController extends Controller
                         'messages' => $messages
                     ]);
 
+                \App\Services\AiUsage::openaiChat($response, 'gpt-4o', 'speaky');
                 $answer = $response->json()['choices'][0]['message']['content'] ?? null;
             }
 
@@ -323,14 +325,14 @@ class SpeakingController extends Controller
         else{
             
             // Ответ Speaky смешивает изучаемый язык и русский / казахский — каждую часть с родным произношением
-            $streamResponse = $this->textToSpeechService->textToSpeechStream(
+            $streamResponse = \App\Services\AiUsage::during('speaky_audio', fn () => $this->textToSpeechService->textToSpeechStream(
                 $speech_driver['name'],
                 // Голосу — чистый текст: без HTML-разметки и эмодзи
                 $this->textToSpeechService->speakableText($ai_explain->content),
                 $speech_driver['voice_id'],
                 $speech_driver['model'],
                 $speaking_explain->target_lang ?? null
-            );
+            ));
 
             $file_name = uniqid() . '.mp3';
             $file_path = storage_path("app/public/{$file_name}");

@@ -46,4 +46,6 @@ return [
     'ai_lesson_plan_failed' => 'AI could not create a lesson plan. Please try again or change the topic.',
     'ai_lesson_failed' => 'Could not create the lesson. Please try again: the part already created was saved in the lesson draft.',
     'image_generation_failed' => 'Could not generate the image. Please try again.',
+    'ai_lesson_limit_reached' => 'The AI lesson limit for this month has been reached (:used of :total). It resets on :date. Upgrade your plan to create more lessons.',
+    'ai_daily_limit' => 'Too many AI requests today. Please try again tomorrow.',
 ];

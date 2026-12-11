@@ -173,6 +173,8 @@ class CourseTranslationService
                 ],
             ]);
 
+        \App\Services\AiUsage::openaiChat($response, (string) config('services.openai.translate_model', 'gpt-4o'), 'course_translate');
+
         return json_decode($response->json('choices.0.message.content') ?? '{}', true) ?: [];
     }
 }
